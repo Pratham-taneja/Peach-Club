@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Creator Portal — peach club.</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23FFE6EF' stroke='%23F2C3D4'/><circle cx='22' cy='21' r='4.5' fill='%23FA8877'/><text x='7' y='20' font-family='sans-serif' font-weight='800' font-size='15' fill='%23151113'>p</text></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="pc-island" aria-label="Creator portal navigation">
+    <div class="pc-island__inner">
+      <a href="../peachclub-final/index.html" class="pc-brand" aria-label="peach club. home">
+        <img src="assets/peachclub-logo.webp" width="720" height="389" alt="peach club." class="pc-brand__logo">
+        <span class="pc-brand__divider" aria-hidden="true"></span>
+        <span class="pc-brand__tagline">Creator <span class="pc-brand__tag-hi">Portal</span></span>
+      </a>
+
+      <div class="pc-bar__actions">
+        <a href="../peachclub-final/index.html" class="pc-btn pc-btn--subtle">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 12H5"/>
+            <path d="m11 18-6-6 6-6"/>
+          </svg>
+          <span>Back to peach club.</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="pc-auth-shell">
+    <section class="pc-auth-grid" aria-label="Creator authentication">
+      <!-- Left Column: Auth Card -->
+      <div class="pc-auth-card" id="auth-card">
+        <fieldset class="pc-seg" aria-label="Authentication mode">
+          <legend class="pc-sr">Choose Log in or Sign up</legend>
+          <label>
+            <input type="radio" name="auth-mode" value="login" checked>
+            <span>Log in</span>
+          </label>
+          <label>
+            <input type="radio" name="auth-mode" value="signup">
+            <span>Sign up</span>
+          </label>
+        </fieldset>
+
+        <div class="pc-auth-head">
+          <span class="pc-eyebrow" id="auth-eyebrow">
+            <span class="pc-eyebrow__dot" aria-hidden="true"></span>
+            <span id="auth-eyebrow-text">Creator Portal</span>
+          </span>
+          <h1 class="pc-auth-title" id="auth-title">Back in the <span>club.</span></h1>
+          <p class="pc-auth-lede" id="auth-lede">
+            Connect Instagram or YouTube to open your verified media kit, sync live insights, and catch incoming brand deals.
+          </p>
+        </div>
+
+        <div class="pc-status" id="auth-status" role="status" aria-live="polite" hidden></div>
+
+        <!-- Sign-up only fields: handle claim + niche chips -->
+        <div class="pc-signup-fields" id="signup-fields" hidden>
+          <div class="pc-field">
+            <div class="pc-field__top">
+              <label for="creator-handle" class="pc-lbl-text">Claim your handle</label>
+              <span class="pc-handle-pill" id="handle-pill">peach.club/@you</span>
+            </div>
+            <div class="pc-handle-wrap" id="handle-wrap">
+              <span class="pc-handle-prefix" aria-hidden="true">peach.club/@</span>
+              <input
+                id="creator-handle"
+                name="handle"
+                type="text"
+                class="pc-handle-input"
+                autocomplete="username"
+                spellcheck="false"
+                maxlength="30"
+                placeholder="your-handle"
+                aria-describedby="handle-hint"
+              >
+            </div>
+            <p class="pc-field-hint" id="handle-hint">Letters, numbers, and hyphens. You can adjust this later.</p>
+          </div>
+
+          <div class="pc-field">
+            <div class="pc-field__top">
+              <span id="niche-label" class="pc-lbl-text">Pick your lanes</span>
+              <span class="pc-field-count" id="niche-count">0 / 3 selected</span>
+            </div>
+            <div class="pc-chips" role="group" aria-labelledby="niche-label" id="niche-chips">
+              <label class="pc-chip"><input type="checkbox" name="niche" value="Beauty"><span>Beauty</span></label>
+              <label class="pc-chip"><input type="checkbox" name="niche" value="Fashion"><span>Fashion</span></label>
+              <label class="pc-chip"><input type="checkbox" name="niche" value="Lifestyle"><span>Lifestyle</span></label>
+              <label class="pc-chip"><input type="checkbox" name="niche" value="Food"><span>Food</span></label>
+              <label class="pc-chip"><input type="checkbox" name="niche" value="Tech"><span>Tech</span></label>
+              <label class="pc-chip"><input type="checkbox" name="niche" value="Fitness"><span>Fitness</span></label>
+              <label class="pc-chip"><input type="checkbox" name="niche" value="Comedy"><span>Comedy</span></label>
+              <label class="pc-chip"><input type="checkbox" name="niche" value="Travel"><span>Travel</span></label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Primary Social OAuth Buttons -->
+        <div class="pc-oauth-stack">
+          <button type="button" class="pc-oauth-btn pc-oauth-btn--ig" data-provider="instagram">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="5.5" stroke="currentColor" stroke-width="2"/>
+              <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/>
+              <circle cx="17.2" cy="6.8" r="1.2" fill="currentColor"/>
+            </svg>
+            <span data-oauth-label="instagram">Continue with Instagram</span>
+            <svg class="pc-oauth-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"/>
+              <path d="m13 6 6 6-6 6"/>
+            </svg>
+          </button>
+
+          <button type="button" class="pc-oauth-btn pc-oauth-btn--yt" data-provider="youtube">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2" y="5" width="20" height="14" rx="4.5" fill="#FF0033"/>
+              <path d="M10 9.2L15.6 12L10 14.8V9.2Z" fill="#FFFFFF"/>
+            </svg>
+            <span data-oauth-label="youtube">Continue with YouTube</span>
+            <svg class="pc-oauth-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"/>
+              <path d="m13 6 6 6-6 6"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="pc-elig-strip">
+          <span class="pc-elig-item">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" fill="#FFF2F7" stroke="#F2C3D4" stroke-width="1.5"/>
+              <path d="M8.5 12.2l2.3 2.3 4.7-4.8" stroke="#C63651" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Min. <strong>1,000</strong> IG followers (Pro)</span>
+          </span>
+          <span class="pc-elig-item">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" fill="#FFF2F7" stroke="#F2C3D4" stroke-width="1.5"/>
+              <path d="M8.5 12.2l2.3 2.3 4.7-4.8" stroke="#C63651" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Min. <strong>2,000</strong> YT subscribers</span>
+          </span>
+        </div>
+
+        <p class="pc-auth-switch">
+          <span id="switch-prompt">New to peach club.?</span>
+          <button type="button" class="pc-link-btn" id="switch-mode-btn">Claim your handle</button>
+        </p>
+      </div>
+
+      <!-- Right Column: Concept A "Scene" Stage -->
+      <aside class="pc-stage-card" aria-label="Live Peachclub scene preview">
+        <div class="pc-ve-bg" aria-hidden="true">
+          <div class="pc-ve-glow"></div>
+          <div class="pc-ve-ring"></div>
+        </div>
+
+        <!-- Hopping Social Orbs -->
+        <div class="pc-orbs" aria-hidden="true">
+          <span class="pc-orb pc-orb-1">
+            <svg viewBox="0 0 48 48" fill="none">
+              <defs>
+                <linearGradient id="igOrb" x1="4" y1="44" x2="44" y2="4" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#FFD676"/>
+                  <stop offset="0.34" stop-color="#F75274"/>
+                  <stop offset="0.68" stop-color="#D53692"/>
+                  <stop offset="1" stop-color="#5B4FE9"/>
+                </linearGradient>
+              </defs>
+              <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#igOrb)"/>
+              <rect x="10.5" y="10.5" width="27" height="27" rx="7.5" stroke="#FFFFFF" stroke-width="3.1"/>
+              <circle cx="24" cy="24" r="6.4" stroke="#FFFFFF" stroke-width="3.1"/>
+              <circle cx="32.2" cy="15.8" r="2" fill="#FFFFFF"/>
+            </svg>
+          </span>
+
+          <span class="pc-orb pc-orb-2">
+            <svg viewBox="0 0 48 48" fill="none">
+              <rect x="1.5" y="8" width="45" height="32" rx="9.5" fill="#FF0033"/>
+              <path d="M19.5 16.8L32.5 24L19.5 31.2V16.8Z" fill="#FFFFFF"/>
+            </svg>
+          </span>
+
+          <span class="pc-orb pc-orb-3">
+            <svg viewBox="0 0 48 48" fill="none">
+              <rect x="2" y="2" width="44" height="44" rx="12" fill="#151113"/>
+              <path d="M13.5 12.2H19.6L25 19.8L31.6 12.2H35L26.8 21.7L36 34.8H29.9L23.9 26.2L16.5 34.8H13.1L22.1 24.2L13.5 12.2Z" fill="#FFFFFF"/>
+            </svg>
+          </span>
+
+          <span class="pc-orb pc-orb-4">
+            <svg viewBox="0 0 48 48" fill="none">
+              <path d="M9.5 4L6 11.8V38H15V43.5H20.2L25.5 38H33L42 29V4H9.5Z" fill="#9146FF"/>
+              <path d="M38.2 27.2L32 33.4H23.6L18.5 38.4V33.4H11.5V8H38.2V27.2Z" fill="#FFFFFF"/>
+              <rect x="20.6" y="15" width="3.6" height="9.5" rx="1" fill="#9146FF"/>
+              <rect x="29.4" y="15" width="3.6" height="9.5" rx="1" fill="#9146FF"/>
+            </svg>
+          </span>
+
+          <span class="pc-orb pc-orb-5">
+            <svg viewBox="0 0 48 48" fill="none">
+              <rect x="2" y="2" width="44" height="44" rx="12" fill="#FFFC00"/>
+              <path d="M24 10.2C19.1 10.2 16.1 13.4 16.1 18V20.9C14.8 21.4 13.4 21.4 12.7 22.2C12.2 22.8 13.1 24 14.5 24.5C14.9 24.7 15.3 24.8 15.1 25.4C14.3 28 11.9 29.8 10 30.5C9.5 30.7 9.5 31.6 10.3 32C12.2 32.8 14.5 33.1 15.5 33.6C16 33.9 16 35.2 17 35.5C18.3 35.8 20.2 35 24 36.8C27.8 35 29.7 35.8 31 35.5C32 35.2 32 33.9 32.5 33.6C33.5 33.1 35.8 32.8 37.7 32C38.5 31.6 38.5 30.7 38 30.5C36.1 29.8 33.7 28 32.9 25.4C32.7 24.8 33.1 24.7 33.5 24.5C34.9 24 35.8 22.8 35.3 22.2C34.6 21.4 33.2 21.4 31.9 20.9V18C31.9 13.4 28.9 10.2 24 10.2Z" fill="#FFFFFF" stroke="#151113" stroke-width="2.1" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </div>
+
+        <div class="pc-stage-stack">
+          <!-- Floating Brand Deal Notification Toast (interactive) -->
+          <button type="button" class="pc-note is-on" id="deal-toast" aria-label="Cycle sample brand deal notification">
+            <img class="pc-note__badge" src="assets/peachclub-badge.webp" alt="" width="42" height="42">
+            <div class="pc-note__meta">
+              <div class="pc-note__top">
+                <span class="pc-note__app">peach club.</span>
+                <span class="pc-note__now" id="deal-now">now</span>
+              </div>
+              <span class="pc-note__title" id="deal-title">Hey, you got a new brand deal</span>
+              <span class="pc-note__sub" id="deal-sub">Tap to see who it’s from.</span>
+            </div>
+          </button>
+
+          <!-- Live Mini Verified Creator Card -->
+          <div class="pc-kit-card" id="preview-card">
+            <div class="pc-kit-top">
+              <span class="pc-kit-kicker" id="preview-kicker">Verified Media Kit</span>
+              <span class="pc-kit-badge">
+                <span class="pc-kit-badge__dot" aria-hidden="true"></span>
+                <span id="preview-badge-text">API Verified</span>
+              </span>
+            </div>
+
+            <div class="pc-kit-profile">
+              <img
+                src="assets/creator-ananya.webp"
+                alt="Ananya Verma"
+                class="pc-kit-avatar"
+                id="preview-avatar"
+                width="60"
+                height="60"
+              >
+              <div class="pc-kit-monogram" id="preview-monogram" hidden aria-hidden="true">Y</div>
+              <div class="pc-kit-meta">
+                <h2 class="pc-kit-name" id="preview-name">Ananya Verma</h2>
+                <p class="pc-kit-handle" id="preview-handle">peach.club/@ananya-glowlab · Mumbai</p>
+                <div class="pc-kit-tags" id="preview-tags">
+                  <span class="pc-kit-tag">Skincare</span>
+                  <span class="pc-kit-tag">Lifestyle</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="pc-kit-kpis">
+              <div class="pc-kit-kpi">
+                <span class="pc-kit-kpi__plat">Instagram</span>
+                <strong class="pc-kit-kpi__val" id="preview-ig-val">148.2K</strong>
+                <span class="pc-kit-kpi__sub" id="preview-ig-sub">4.8% ER · 64.2K views</span>
+              </div>
+              <div class="pc-kit-kpi">
+                <span class="pc-kit-kpi__plat">YouTube</span>
+                <strong class="pc-kit-kpi__val" id="preview-yt-val">84.5K</strong>
+                <span class="pc-kit-kpi__sub" id="preview-yt-sub">5.3% ER · 32.1K views</span>
+              </div>
+            </div>
+
+            <div class="pc-kit-bar-wrap">
+              <div class="pc-kit-bar-head">
+                <span>Audience Snapshot</span>
+                <span class="pc-kit-mono">74% Women · 18–34</span>
+              </div>
+              <div class="pc-kit-bar" aria-hidden="true">
+                <span class="pc-kit-bar__a"></span>
+                <span class="pc-kit-bar__b"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="pc-auth-footer">
+    <span>© 2026 peach club.</span>
+    <span>Read-only OAuth sync · Culture first. Ads never.</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

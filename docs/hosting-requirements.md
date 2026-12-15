@@ -1,0 +1,86 @@
+# Hosting requirements (for the owner, D4)
+
+The backend and frontend work on any host that meets the items below. Items marked **MUST** are launch-blocking:
+skipping one breaks login or leaks data. Everything else is strongly recommended for heavy traffic.
+
+Background and reasoning: [`PLAN.md`](PLAN.md) sections 3–5. The AWS shape in PLAN section 3 is one way to meet
+all of this.
+
+## 1. One origin for pages and API — MUST
+
+Serve the pages and the API from the **same domain** (e.g. `peach.club/creator-login` and `peach.club/api/...`).
+Session and OAuth cookies are first-party and `SameSite=Lax`; a separate API domain breaks login.
+
+## 2. CDN / proxy rules — MUST
+
+| Path | Cache | Must pass through to the API |
+|---|---|---|
+| `/api/*` | **Never cache.** Not redirects, not `Set-Cookie` responses, not errors. | All query strings, all cookies, and the headers `Origin`, `Sec-Fetch-Site`, `User-Agent`, `X-PeachClub-Client`, `Authorization`, plus the real client IP (`X-Forwarded-For` or the CDN's viewer-address header). |
+| `/creator/assets/*` (dashboard build output; every file name contains a content hash) | 1 year, immutable | nothing |
+| Everything else static: HTML pages, and the login page's `app.js`, `styles.css`, `assets/*` (stable names) | `no-cache` + ETag (revalidate; unchanged files return a cheap 304) | nothing |
+
+Never put immutable/long caching on a file whose name doesn't change when its content does.
+
+The API also sends `Cache-Control: no-store` on every response, but the CDN must not override it.
+
+**`Host` header:** the API only answers requests whose `Host` is in `ALLOWED_HOSTS`. Either forward the
+viewer's `Host` (e.g. `peach.club`) to the API (recommended; with AWS CloudFront use the `AllViewer`
+origin-request policy, not `AllViewerExceptHostHeader`), **or**, if your CDN replaces it with an origin hostname,
+add that hostname to `ALLOWED_HOSTS` too. Get this wrong and every request except health checks returns 400
+while the instances still look healthy, so test it through the real CDN (section 8).
+
+## 3. Dashboard deep links — MUST
+
+After login, the browser lands directly on `/creator/onboarding` or `/creator/dashboard`. Any `/creator/...` path
+**without a file extension** must return `/creator/index.html` (status 200). `/api/*` and assets must never be
+rewritten.
+
+## 4. Edge rate limiting — MUST
+
+A per-IP rate limit at the edge that does **not** depend on our Redis (e.g. AWS WAF, Cloudflare rate limiting):
+
+| Path | Limit per IP |
+|---|---|
+| `/api/v1/auth/*/start` | 20 / minute |
+| `/api/v1/creators/handles/*` | 60 / minute |
+| `/api/*` overall | 600 / 5 minutes |
+
+Plus the provider's managed rules for common attacks and bad-reputation IPs if available.
+
+## 5. HTTPS — MUST
+
+TLS everywhere, HTTP → HTTPS redirect, HSTS. Instagram rejects non-HTTPS OAuth redirect URIs.
+
+## 6. Runtime for the backend
+
+| Item | Requirement |
+|---|---|
+| API | Container (Dockerfile provided). At least **2 instances** in different zones. **Load balancer** health check (decides traffic) on `GET /api/v1/health/ready`; **container/orchestrator** health check (decides restarts) on `GET /api/v1/health`, which the image already does. Keep them separate: restarting every instance because the database blipped turns a blip into an outage. Rolling deploys that stop on failed health checks and roll back. |
+| API settings your hosting must provide | `ALLOWED_HOSTS` = your public domain(s). `FORWARDED_ALLOW_IPS` = the load balancer's IPs or subnet CIDR (never `*`): only these may tell the app the real client IP. The app refuses to start in production without both. |
+| Worker | Same image, command `arq app.workers.main.WorkerSettings`. Runs as its **own service** so a sync backlog never slows logins. At least 1 instance; it needs no inbound traffic. |
+| Postgres | 16 (Aurora PostgreSQL in ap-south-1 per the spec). TLS with certificate verification. Private network only. Automated backups + point-in-time recovery + deletion protection. |
+| Connection pooler | Recommended when the API autoscales past a few instances (e.g. RDS Proxy). If used, set `DB_STATEMENT_CACHE_SIZE=0`. |
+| Redis | 7, managed, with replica + automatic failover, TLS (`rediss://`) and AUTH. Private network only. |
+| Secrets | A secrets manager, not plain env files on disk. |
+| Region | ap-south-1 (Mumbai) or as close to it as possible, for creator latency and data residency. |
+
+## 7. Deploy order — MUST
+
+1. Run the one-off **migrate** task (same image, command `alembic upgrade head`). It takes a Postgres advisory
+   lock, so overlapping deploys can't migrate at the same time. If it fails, stop the deploy.
+2. Deploy the **worker**.
+3. Deploy the **API** (rolling, health-checked).
+
+New API instances report not-ready until the database schema matches the version they were built for, so they
+never take traffic on an old schema. To roll back, deploy the previous image; never run a down-migration.
+
+## 8. Checking it
+
+Once staging is up, run the backend's host-agnostic check (added in M1/M5):
+
+```bash
+uv run python scripts/smoke_test.py https://staging.your-domain
+```
+
+It verifies that a normal API request through the CDN succeeds (the `Host` contract), the API is never cached,
+cookies survive the OAuth start → callback round trip, deep links resolve, and security headers are present.

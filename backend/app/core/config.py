@@ -1,0 +1,196 @@
+"""Application settings, read from the environment only (spec section 3.6).
+
+Every environment-specific value lives here. Validation runs once at startup, so a misconfigured deploy fails
+fast with a clear message instead of misbehaving under traffic.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import ipaddress
+from enum import StrEnum
+from functools import lru_cache
+from typing import Annotated, Self
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+DEFAULT_RESERVED_HANDLES = (
+    "admin,api,app,auth,login,signup,logout,support,help,peachclub,peach,brands,brand,creator,creators,"
+    "settings,me,www,about,terms,privacy"
+)
+DEFAULT_LANES = "beauty,fashion,lifestyle,food,tech,fitness,comedy,travel"
+
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+CommaList = Annotated[list[str], NoDecode]
+"""A list read from a comma-separated env var (``A,B,C``) instead of JSON."""
+
+
+class Environment(StrEnum):
+    DEVELOPMENT = "development"
+    STAGING = "staging"
+    PRODUCTION = "production"
+
+
+class DbSslMode(StrEnum):
+    DISABLE = "disable"
+    VERIFY_FULL = "verify-full"
+
+
+class TokenCipherKind(StrEnum):
+    LOCAL = "local"
+    KMS = "kms"
+
+
+def _split_csv(value: object) -> object:
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    return value
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # --- App -----------------------------------------------------------------------------------------------
+    env: Environment = Environment.DEVELOPMENT
+    app_name: str = "peachclub-api"
+    secret_key: SecretStr
+    frontend_url: str = "http://localhost:5173"
+    api_base_url: str = "http://localhost:8000"
+    cors_origins: CommaList = Field(default_factory=list)
+    allowed_hosts: CommaList = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
+    # Proxies allowed to set X-Forwarded-For/-Proto (IPs or CIDRs, e.g. the load balancer's subnet). Client IPs
+    # for rate limiting come from here, so a wildcard would let anyone spoof their IP.
+    forwarded_allow_ips: CommaList = Field(default_factory=lambda: ["127.0.0.1"])
+    log_level: str = "INFO"
+
+    # --- Database (wired up in M2) ---------------------------------------------------------------------------
+    database_url: SecretStr | None = None
+    migration_database_url: SecretStr | None = None
+    db_secret_arn: str | None = None
+    migration_db_secret_arn: str | None = None
+    db_ssl_mode: DbSslMode = DbSslMode.DISABLE
+    db_ssl_root_cert: str | None = None
+    db_pool_size: int = Field(default=10, ge=1)
+    db_max_overflow: int = Field(default=10, ge=0)
+    db_statement_cache_size: int = Field(default=100, ge=0)  # set 0 behind RDS Proxy / pgbouncer
+    aws_region: str = "ap-south-1"
+
+    # --- Redis (wired up in M3) ------------------------------------------------------------------------------
+    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
+
+    # --- Token encryption (wired up in M3) -------------------------------------------------------------------
+    token_cipher: TokenCipherKind = TokenCipherKind.LOCAL
+    token_enc_keys: SecretStr | None = None
+    token_enc_active_key_id: str | None = None
+    kms_key_id: str | None = None
+    token_data_keys_encrypted: SecretStr | None = None
+
+    # --- Instagram -------------------------------------------------------------------------------------------
+    ig_app_id: str | None = None
+    ig_app_secret: SecretStr | None = None
+    ig_redirect_uri: str | None = None
+    ig_graph_version: str = "v25.0"
+
+    # --- YouTube ---------------------------------------------------------------------------------------------
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_redirect_uri: str | None = None
+
+    # --- Product rules (config, so they change without a migration) -----------------------------------------
+    reserved_handles: CommaList = Field(default_factory=lambda: DEFAULT_RESERVED_HANDLES.split(","))
+    lanes: CommaList = Field(default_factory=lambda: DEFAULT_LANES.split(","))
+    min_ig_followers: int = Field(default=1000, ge=0)  # D1
+    min_yt_subscribers: int = Field(default=2000, ge=0)  # D1
+
+    # --- Kill-switch defaults (F3). M2 moves the live values to the feature_flags table. ---------------------
+    flag_signups_enabled: bool = True
+    flag_instagram_enabled: bool = True
+    flag_youtube_enabled: bool = True
+    flag_sync_enabled: bool = True
+
+    @field_validator("cors_origins", "allowed_hosts", "forwarded_allow_ips", "reserved_handles", "lanes", mode="before")
+    @classmethod
+    def _split_lists(cls, value: object) -> object:
+        return _split_csv(value)
+
+    @field_validator("reserved_handles", "lanes")
+    @classmethod
+    def _lowercase(cls, value: list[str]) -> list[str]:
+        return [item.lower() for item in value]
+
+    @field_validator("frontend_url", "api_base_url")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @field_validator("secret_key")
+    @classmethod
+    def _secret_key_strength(cls, value: SecretStr) -> SecretStr:
+        raw = value.get_secret_value()
+        try:
+            decoded = base64.b64decode(raw, validate=True)
+        except (binascii.Error, ValueError):
+            decoded = raw.encode()
+        if len(decoded) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 random bytes (base64-encoded).")
+        return value
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _no_wildcard_origin(cls, value: list[str]) -> list[str]:
+        if "*" in value:
+            raise ValueError("CORS_ORIGINS must be an explicit allow-list; '*' is not allowed.")
+        return [origin.rstrip("/") for origin in value]
+
+    @model_validator(mode="after")
+    def _check_combinations(self) -> Self:
+        if self.database_url is not None and self.db_secret_arn:
+            raise ValueError("Set exactly one of DATABASE_URL or DB_SECRET_ARN, not both.")
+        if self.is_production:
+            if self.database_url is None and not self.db_secret_arn:
+                raise ValueError("Production needs DB_SECRET_ARN (or DATABASE_URL).")
+            if self.token_cipher is TokenCipherKind.LOCAL:
+                raise ValueError("TOKEN_CIPHER=local is not allowed in production; use kms.")
+            if self.db_ssl_mode is not DbSslMode.VERIFY_FULL:
+                raise ValueError("Production requires DB_SSL_MODE=verify-full.")
+            local_only = set(self.allowed_hosts) <= _LOCAL_HOSTS
+            if "allowed_hosts" not in self.model_fields_set or local_only or "*" in self.allowed_hosts:
+                raise ValueError("Production needs an explicit ALLOWED_HOSTS with the public domain(s), no '*'.")
+            if "forwarded_allow_ips" not in self.model_fields_set or not self.forwarded_allow_ips:
+                raise ValueError("Production needs an explicit FORWARDED_ALLOW_IPS (load balancer IPs/CIDRs), no '*'.")
+            for entry in self.forwarded_allow_ips:
+                try:
+                    ipaddress.ip_network(entry, strict=False)
+                except ValueError:
+                    raise ValueError(
+                        f"FORWARDED_ALLOW_IPS entry {entry!r} is not an IP address or CIDR (and '*' is not allowed)."
+                    ) from None
+        if self.db_ssl_mode is DbSslMode.VERIFY_FULL and not self.db_ssl_root_cert:
+            raise ValueError("DB_SSL_MODE=verify-full needs DB_SSL_ROOT_CERT (path to the RDS CA bundle).")
+        return self
+
+    # --- Derived values ----------------------------------------------------------------------------------
+    @property
+    def is_production(self) -> bool:
+        return self.env is Environment.PRODUCTION
+
+    @property
+    def is_development(self) -> bool:
+        return self.env is Environment.DEVELOPMENT
+
+    @property
+    def instagram_configured(self) -> bool:
+        return bool(self.ig_app_id and self.ig_app_secret and self.ig_redirect_uri)
+
+    @property
+    def youtube_configured(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret and self.google_redirect_uri)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Load settings once per process. Tests pass their own ``Settings`` to ``create_app`` instead."""
+    return Settings()  # required fields (SECRET_KEY) come from the environment
