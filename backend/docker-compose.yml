@@ -1,0 +1,47 @@
+# Local development stack. Postgres and Redis listen on localhost only.
+services:
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://peachclub_app:dev@postgres:5432/peachclub
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://peachclub_migrator:dev@postgres:5432/peachclub
+      REDIS_URL: redis://redis:6379/0
+      ALLOWED_HOSTS: localhost,127.0.0.1,api
+      FORWARDED_ALLOW_IPS: "127.0.0.1"
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # The ARQ worker arrives in milestone M6. Until then it sits behind a profile so `docker compose up` stays clean.
+  worker:
+    build: .
+    profiles: ["worker"]
+    env_file: .env
+    command: ["arq", "app.workers.main.WorkerSettings"]
+    depends_on: [api]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: peachclub
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres  # local only; the app uses the least-privilege roles created in M2
+    ports: ["127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d peachclub"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+volumes:
+  pgdata:

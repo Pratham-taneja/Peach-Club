@@ -1,0 +1,267 @@
+# PeachClub Phase 1: Build Plan (v3)
+
+Status: **v3 after Codex adversarial review rounds 1 and 2 (11 findings, all accepted, see section 11).
+Decisions settled (section 9); owner owns hosting.**
+
+Source of truth for behaviour: [`PEACHCLUB_BACKEND_SPEC.md`](PEACHCLUB_BACKEND_SPEC.md) (the spec).
+This plan covers how we get from what exists today to the spec, where the spec and the shipped frontend
+disagree, and what we add for high traffic and failure handling.
+
+Owner priorities, in order:
+1. Fast and responsive, with correct answers.
+2. Security.
+3. Clean, modular, well documented.
+
+---
+
+## 1. What exists today
+
+| Path | What it is | State |
+|---|---|---|
+| `frontend/index.html`, `styles.css`, `app.js`, `assets/` | Creator **Log in / Sign up** page. Plain HTML + vanilla JS (no build step, no framework), ~52 KB of HTML/CSS/JS, 7 self-hosted woff2 fonts with `font-display: swap`. | Finished visually. Talks to `/api/connect/*`. |
+| `legacy/peachclub-social-connect/` | **Node/Express prototype** of the same OAuth + stats backend (express-session in memory, fire-and-forget sync, single AES key). | Never run against a live DB. Contradicts the spec's stack. |
+| `docs/PEACHCLUB_BACKEND_SPEC.md` | Python/FastAPI spec, Phase 1 creator side. | Decided stack. |
+
+Not present anywhere: `/creator/onboarding` and `/creator/dashboard` pages (the OAuth callback redirects there),
+the landing page (`peachclub-final/`), any deployment setup.
+
+## 2. Gaps between the frontend and the spec
+
+These must be settled before building, because the spec says "stop and ask" on contradictions.
+
+| # | Frontend / prototype does | Spec says | Proposed resolution |
+|---|---|---|---|
+| G1 | Calls `/api/connect/status`, `/api/connect/handles/:h/available`, `/api/connect/:platform/start` | `/api/v1/creators/handles/{h}/availability`, `/api/v1/auth/{platform}/start`, no status endpoint | Change the frontend to the spec paths. Add `GET /api/v1/auth/providers` (see failsafe F3) to replace `/status`. |
+| G2 | **Eligibility gates**: IG must be Professional *and* ≥1,000 followers; YT must have ≥2,000 **public** subscribers. Error codes `ig_not_professional`, `below_ig_threshold`, `below_yt_threshold`, `yt_subscribers_hidden`. | No thresholds. One code `not_professional_account`. | **Decision D1.** Recommend: keep the gates (they are on the live page as a promise), make thresholds config values, add the four codes to the `ErrorCode` enum, and drop `not_professional_account` in favour of `ig_not_professional`. |
+| G3 | Error redirect to `/creator-login/?error=` (trailing slash) | `/creator-login?error=` | Use one canonical path; serve the page at `/creator-login` and 301 the slash variant. |
+| G4 | Frontend hard-codes 8 reserved handles | Spec has 21 | Frontend keeps the regex for instant feedback, but trusts the server's `reason` (`reserved`/`taken`/`invalid`) for everything else. Remove the frontend reserved list. |
+| G5 | `getApiBase()` accepts `?api=https://anything` and then sends the browser to `<that origin>/…/start` | n/a | **Removed now (M0), not deferred.** It let a crafted link send creators to an attacker's "Sign up with Instagram" page from our domain. The API base is a fixed same-origin path; dev uses a proxy. |
+| G6 | Spec section 15 assumes a React/Vite app with a generated OpenAPI client | Frontend is vanilla JS | **Decision D2.** Recommend: keep the login page vanilla (it is small and fast), build the **dashboard/onboarding** in React + Vite + generated client. |
+| G7 | Signup mode where the social account already exists: prototype treats it as login and silently drops the chosen handle | Same in spec 7.4 | Keep "treat as login", but redirect to `/creator/dashboard?notice=already_member` so the UI can say "You already have @x". |
+| G8 | Thresholds checked on `signup` and `connect`, not on `login` | n/a | Keep: an existing member who drops below 1,000 still logs in. Re-evaluate eligibility in the sync job and flag, never lock out. |
+
+## 3. Target architecture (production)
+
+> **Hosting is owned by the project owner (D4).** The AWS shape below is the reference design the backend is
+> built and tested for; any host that meets [`hosting-requirements.md`](hosting-requirements.md) works.
+
+```
+                    ┌────────────── CloudFront (ap-south-1 origin) ──────────────┐
+  creator browser ─►│  /creator-login, /creator/*, assets  → S3 (static, cached) │
+                    │  /api/*                               → ALB → ECS Fargate  │
+                    └────────────────────────────────────────────────────────────┘
+                                                   │
+                     ┌─────────────────────────────┼─────────────────────────┐
+                     ▼                             ▼                         ▼
+              API tasks (FastAPI,          Worker tasks (ARQ)         ElastiCache Redis
+              uvicorn, N≥2, autoscale)     separate service           (Multi-AZ, TLS, AUTH)
+                     │                             │
+                     └──────────► RDS Proxy ──► Aurora PostgreSQL (writer + 1 reader, Multi-AZ)
+```
+
+Why this shape:
+- **One origin** (`peach.club`) for pages and `/api`, so session cookies are first-party and `SameSite=Lax` works.
+  No CORS in production at all; CORS stays only for local dev ports.
+- **Static frontend on S3 + CloudFront** keeps the login page up and fast even when the API is down.
+- **API and worker are separate ECS services** so a backlog of syncs can never slow down logins.
+- **RDS Proxy** in front of Aurora so autoscaled API tasks don't exhaust database connections
+  (each task holds a `pool_size + max_overflow` asyncpg pool). Note: asyncpg prepared-statement caching must be
+  disabled (`statement_cache_size=0`) or connections get pinned in the proxy. **Decision D3.**
+- **Decision D4:** compute platform. Recommend AWS ECS Fargate because the database is already Aurora in Mumbai and
+  latency from API to DB matters more than deploy convenience.
+
+### 3.1 CDN contract (launch-blocking, tested in M1b)
+
+CloudFront defaults would break auth (cookies/query strings dropped) or, worse, cache a logged-in response and serve
+it to someone else. The distribution has exactly these behaviours, in this order:
+
+| Path pattern | Origin | Cache | Forwarded to origin |
+|---|---|---|---|
+| `/api/*` | ALB | **`CachingDisabled` managed policy (TTL 0)**. Never cached, including redirects and `Set-Cookie` responses. | **All** query strings, **all** cookies, headers `Origin`, `Sec-Fetch-Site`, `User-Agent`, `X-PeachClub-Client`, `Authorization`, `CloudFront-Viewer-Address` (for real client IP), and the viewer **`Host`** (`AllViewer` origin-request policy; the ALB serves a certificate for the public domain). The app allow-lists `Host` against `ALLOWED_HOSTS`, so stripping it would reject every request (Codex M1 recheck H1). |
+| `/creator/assets/*` (Vite output: every file name contains a content hash) | S3 | 1 year, `immutable` | nothing |
+| Everything else static: HTML, and the login page's stable-name files (`app.js`, `styles.css`, `assets/*`) | S3 | `no-cache` + ETag (browser revalidates, gets a cheap 304 when unchanged) | nothing |
+
+Immutable caching is allowed **only** on fingerprinted paths. A stable name like `app.js` cached for a year would
+keep an old (possibly vulnerable) login script in browsers after a fix. The staging smoke test checks that a
+changed `app.js` is fetched right after deploy.
+
+Plus: the API itself sends `Cache-Control: no-store` on every `/api` response (defence in depth), and an
+automated **smoke test against staging** asserts: `/api/v1/me` is never served with `X-Cache: Hit`, the OAuth state
+cookie survives `start → callback`, and `Set-Cookie` reaches the browser.
+
+### 3.2 Frontend routing for OAuth landings
+
+OAuth success is a full-page navigation to `/creator/onboarding` or `/creator/dashboard`. A Vite SPA has one
+`index.html`, so S3 would return 403/404 for those deep links. Fix: a **CloudFront Function** on the
+`/creator/*` behaviour rewrites any path without a file extension to `/creator/index.html`. `/api/*` and asset
+paths are separate behaviours, so they are never rewritten. An end-to-end test (Playwright, against staging)
+follows each OAuth success and error redirect and checks the right page renders.
+
+## 4. Failsafes (designed for heavy traffic)
+
+| ID | Failure | What the user sees | Mechanism |
+|---|---|---|---|
+| F1 | API completely down | Login page still loads (static on CDN). Buttons show "We're doing maintenance, try again in a few minutes." | Frontend calls `GET /api/v1/auth/providers` with a 3 s timeout; on failure it disables OAuth buttons with a friendly message instead of redirecting into an error. CloudFront custom error page for `/api/*` 5xx. |
+| F2 | Instagram or Google API outage / quota exhaustion | Signup with that platform shows "Instagram sign-up is paused, try YouTube or come back soon." Dashboard keeps showing the **last good snapshot** with "Last updated X ago". | Per-provider **circuit breaker** in Redis (open after N consecutive 5xx/timeouts in a window, half-open probe). Sync jobs back off while open. Stats endpoints always read from our DB, never live from the platform. |
+| F3 | We need to stop signups fast (abuse, a bug, Meta review issue) | Same paused message. | **Kill switches** `signups_enabled`, `instagram_enabled`, `youtube_enabled`, `sync_enabled` stored in a small **Postgres `feature_flags` table** (not Redis, so a Redis outage can't disable them). Each process caches them for 15 s. If the flags can't be read and there is no cached value (cold start during a DB outage), **new signups and OAuth starts fail closed**; logged-in reads keep working. Enforced server-side in `start` and `callback`, so calling the API directly bypasses nothing. Exposed read-only through `GET /api/v1/auth/providers`. Changing one needs no deploy. |
+| F4 | Redis down | Existing sessions fail → users see "please log in again" rather than a 500. Abuse control does **not** depend on Redis: see the two-layer limits below. Sync is not lost: see F8. | ElastiCache Multi-AZ with automatic failover; explicit handling in `core/redis.py`; a Redis-failover test in CI (stop the Redis container mid-test). |
+| F8 | Sync enqueue lost (Redis blip right after signup, worker crash), or two schedulers racing | Dashboard shows "Syncing" for at most one cron period, never forever; never duplicate snapshots. | **Durable schedule + lease in Postgres** (D9): columns `next_sync_at` (not null, default `now()`), `sync_lease_until`, `sync_attempt_id`. The OAuth callback sets `next_sync_at = now()` in the same transaction that creates the account. **Claim** (one short statement, committed before any provider call): `UPDATE social_accounts SET sync_lease_until = now() + lease, sync_attempt_id = gen_random_uuid() WHERE id IN (SELECT id … WHERE status='active' AND next_sync_at <= now() AND (sync_lease_until IS NULL OR sync_lease_until < now()) ORDER BY next_sync_at LIMIT batch FOR UPDATE SKIP LOCKED) RETURNING id, sync_attempt_id`. Then enqueue `sync_account(id, attempt_id)`. The worker writes its snapshot **only if** `sync_attempt_id` still matches (same transaction), then sets `next_sync_at = now() + interval` and clears the lease. A dead worker's lease expires (15 min, longer than the ARQ job timeout of 10 min) and the row is reclaimed. Manual "Sync now" and post-signup syncs use the same claim. Tests: concurrent schedulers, worker death after claim, provider call longer than a cron period. |
+
+**Rate limiting, two layers (replaces the old D5):**
+1. **Edge, always on, Redis-independent:** AWS WAF rate-based rules on CloudFront, per client IP:
+   `/api/v1/auth/*/start` 20 per minute, `/api/v1/creators/handles/*` 60 per minute, all `/api/*` 600 per 5 minutes.
+   AWS managed rule groups (common, known bad inputs, IP reputation). This layer still holds when Redis is down.
+2. **App, fine-grained, Redis:** the spec's limits (per creator, per account, `1 sync/hour`). On Redis failure this
+   layer falls back to per-process in-memory limits; the WAF layer above caps the total, so autoscaling can't
+   multiply the allowance without bound.
+| F5 | DB writer failover (Aurora, ~30 s) | Reads may fail briefly; OAuth callback shows "try again". | `pool_pre_ping`, short statement timeout (5 s for request paths), retries only on idempotent reads. Readiness check fails so the ALB stops routing to a task that can't reach the DB. |
+| F6 | Bad deploy or migration | Previous version keeps serving. | **Deploy order:** (1) one-off `migrate` task runs `alembic upgrade head` while holding a Postgres advisory lock, so two deploys can't migrate at once; (2) worker; (3) API. **Schema gate:** each image has its expected Alembic head baked in; `/health/ready` fails until the database is at that revision or newer, so a new task never takes traffic on an old schema. Migrations are **expand-only** in the release that needs them (add nullable/defaulted columns, new tables); dropping or renaming happens in a later release once no running code uses it. Rollback is therefore always "deploy the previous image", never "down-migrate". CI runs the previous release's test suite against the new schema. |
+| F7 | Thundering herd of syncs (e.g. after a platform outage ends) | Nothing visible. | `sync_all_due` takes a bounded batch per run, spreads it with jitter, ARQ job id `sync:{account_id}` dedupes, worker concurrency capped per platform, and every job must pass the quota admission check (section 5.1). |
+
+## 5. Performance plan (priority 1)
+
+- **Login page:** already light. Add `<link rel="preload">` for the two above-the-fold fonts, serve the 720 px logo
+  at its displayed size, long-cache hashed assets on CloudFront, `Cache-Control: no-cache` on `index.html`.
+- **Handle availability check:** single indexed lookup on `creators.handle` (citext unique). Cache negative
+  ("taken") answers in Redis for 60 s. Debounce on the client stays at 240 ms.
+- **OAuth callback:** keep it to one token exchange + one profile call + one transaction. All stats fetching happens
+  in the worker, never in the request.
+- **`/me` and stats endpoints:** one query each (latest snapshot via the `(social_account_id, captured_at desc)` index,
+  latest demographics via `DISTINCT ON (audience, dimension)`). Target p95 < 50 ms server time.
+- **uvicorn** with `uvloop` and `httptools`, one process per vCPU, behind the ALB. Load test with `locust`
+  (dev-only dependency, **needs approval**) before launch: target 500 req/s on handle checks per 2 tasks.
+- **YouTube quota is the real ceiling.** Default 10,000 units/day for the whole app. Data API sync ≈ 3 units, so
+  ~3,000 YouTube syncs/day maximum. Apply for a quota increase before launch. Analytics API quota is separate.
+
+### 5.1 Provider quota admission (before a request is sent, not after it fails)
+
+The circuit breaker (F2) only reacts once the platform is already failing. Admission control prevents us from
+causing that failure:
+- A **daily budget per provider in Postgres** (not Redis, so failover or eviction can't reset it): table
+  `provider_quota_usage(provider, quota_day, units_used)`, where `quota_day` is the provider's day (Google resets
+  at midnight Pacific). Workers reserve units **before** calling with one atomic statement:
+  `UPDATE … SET units_used = units_used + :cost WHERE provider = :p AND quota_day = :d AND units_used + :cost <= :limit RETURNING units_used`.
+  No row returned means no budget: the job is not run, its `next_sync_at` moves forward, and it is retried in a
+  later batch. At ~3,000 syncs/day this single row sees about one update every 30 s, well within Postgres limits.
+- **Reserved shares:** 30% of the daily budget is held for first syncs after signup/connect and manual
+  "Sync now"; background daily syncs may only use the other 70%. Values in config.
+- **Fair order:** `sync_all_due` picks the most overdue accounts first (`ORDER BY next_sync_at`), so staleness is
+  spread evenly instead of hitting a random subset.
+- **Honest UI:** stats responses include `last_synced_at` and `next_sync_at`, so the dashboard can say
+  "Updated 26 h ago, next update within ~6 h" instead of silently showing old numbers.
+- If Postgres is down, nothing syncs anyway; Redis outages don't affect the budget at all.
+- Instagram uses the same mechanism with per-account call budgets (Meta limits per user token, not per app).
+
+## 6. Security additions on top of the spec
+
+- G5 above (remove `?api=` override).
+- Spec 7.6 CSRF header check stays; add `Sec-Fetch-Site` check as a second signal where present.
+- OAuth state cookie also binds a hash of the session id in `connect` mode, so a state from one session can't
+  finish in another.
+- `raw` platform responses: store an allow-listed subset only (not the full response), both for data minimisation
+  and table size.
+- Content-Security-Policy for the **static pages** too (the spec only covers JSON): `default-src 'self'`,
+  `img-src 'self' data: https://*.cdninstagram.com https://yt3.ggpht.com`, no inline scripts (the page has none today).
+- `pip-audit` + `ruff` security rules (`S`) in CI. Dependabot / Renovate for `uv.lock`.
+
+## 7. Repository layout
+
+```
+Peach club/
+├── backend/            # spec section 4 layout (peachclub-api)
+├── frontend/
+│   ├── login/          # today's vanilla page, moved, API paths updated
+│   └── app/            # React + Vite: onboarding + dashboard (D2)
+├── legacy/peachclub-social-connect/   # Node prototype, kept read-only for reference, deleted after M5
+└── docs/
+```
+
+## 8. Milestones and review gates
+
+Each milestone follows the loop the owner asked for:
+**Claude plans → Codex adversarial review → owner decides → Claude builds → Codex reviews the code → fix → next.**
+
+| M | Scope | Codex review focus |
+|---|---|---|
+| M0 | This plan + decisions D1–D10. Remove `?api=` from the login page (done). | Design, assumptions, failure modes |
+| M1 | Spec M1 skeleton + `/auth/providers` + `Cache-Control: no-store` on all API responses | Middleware order, config validation |
+| M1b | **Hosting (owner, D4)** against [`hosting-requirements.md`](hosting-requirements.md). Backend side: `scripts/smoke_test.py` checks the CDN/cookie contract against any staging URL. Launch-blocking. | Owner's hosting config when shared |
+| M2 | Spec M2 database (+ pooler-safe engine settings, D9 tables/columns, migration advisory lock, schema-version readiness gate) | Schema, roles, migration safety |
+| M3 | Spec M3 crypto, sessions, CSRF, rate limiter (+ Redis failure handling) | Security |
+| M4 | Spec M4 providers + metrics (+ circuit breaker) | Correctness of numbers, error mapping |
+| M5 | Spec M5 auth + creators (+ eligibility gates, G7 notice) and **frontend login page rewired** | OAuth flow, every branch |
+| M6 | Spec M6 social endpoints + workers + Meta webhooks (+ durable `next_sync_at` scheduling, quota admission) | Concurrency, idempotency, outage recovery |
+| M7 | Docs, OpenAPI review, load test, delete `legacy/` | Completeness |
+| M8 | Onboarding + dashboard frontend (React) | UX, performance |
+
+Definition of done per milestone: spec section 12 checks **plus** Codex review findings resolved or explicitly
+accepted by the owner.
+
+## 9. Decisions (settled 2026-12-14)
+
+The owner takes **hosting (D4)** and delegated the rest to the recommendations below.
+
+| ID | Decision | Status |
+|---|---|---|
+| D1 | Keep the eligibility gates (IG Professional + 1,000 followers, YT 2,000 public subscribers) as config values. | Decided |
+| D2 | Login page stays vanilla HTML/JS; onboarding + dashboard in React + Vite + generated OpenAPI client. | Decided |
+| D3 | The app supports a connection pooler such as RDS Proxy (`DB_STATEMENT_CACHE_SIZE=0` setting). Whether to run one is part of hosting. | Decided (app side) |
+| D4 | Compute platform, CDN, WAF, networking. | **Owner.** Must meet [`hosting-requirements.md`](hosting-requirements.md). |
+| D5 | Two-layer abuse control: an edge rate limit that doesn't depend on Redis (owner's hosting) + Redis app limits with in-process fallback (backend). | Decided |
+| D6 | Infrastructure as code: tool and timing follow the owner's hosting choice. The backend ships a host-agnostic smoke test (`scripts/smoke_test.py`) the owner can run against any staging URL. | Owner |
+| D7 | Dev-only dependencies `locust`, `uvicorn[standard]` (uvloop + httptools), `playwright`. | Approved |
+| D8 | OAuth state signed with stdlib `hmac` (no `itsdangerous`). | Decided |
+| D9 | Schema additions: `social_accounts.next_sync_at`, `sync_lease_until`, `sync_attempt_id`; tables `feature_flags`, `provider_quota_usage`. | Approved |
+| D10 | When provider quota is tight, the most overdue accounts sync first. | Decided |
+
+## 10. Known risks
+
+- **Meta App Review and Google verification** take weeks and gate public launch. Start now, in parallel with M1.
+- **Local dev with Instagram** needs HTTPS. The `pc_oauth` cookie is set on the origin that served `/start`, so
+  start *and* callback must go through the same tunnel host, or state checks fail with `session_expired`.
+  Dev setup will route the whole app (static page + API) through one tunnel.
+- **Google "Testing" mode** refresh tokens expire after 7 days: expect `needs_reconnect` in staging.
+- **Instagram demographics** need 100+ followers/engagements and lag up to 48 h: the dashboard must show
+  "not available yet" rather than zeros.
+
+## 11. Review log
+
+### Codex adversarial review, round 1 (2026-12-14): verdict "needs-attention", 6 findings
+
+| # | Sev | Finding | Response |
+|---|---|---|---|
+| R1 | high | `?api=` override in `frontend/app.js` lets a crafted link redirect creators to an attacker's OAuth flow; deferring the fix to M5 is unsafe. | **Accepted.** Removed now (G5, M0). |
+| R2 | high | CloudFront plan doesn't specify no-cache + cookie/query forwarding for `/api/*`; risk of broken OAuth or cross-user cached responses. IaC deferred too late to test it. | **Accepted.** Section 3.1 CDN contract, `no-store` on all API responses, IaC moved to M1b with staging smoke tests (D6 changed). |
+| R3 | high | Redis outage disables the only shared abuse control (per-process fallback multiplies under autoscaling) and may disable kill switches. | **Accepted.** Two-layer limits with WAF at the edge (D5 changed); kill switches moved to Postgres with fail-closed signups (F3). |
+| R4 | high | No SPA route fallback: S3 returns 403/404 on `/creator/onboarding` and `/creator/dashboard` deep links after OAuth. | **Accepted.** Section 3.2 CloudFront Function rewrite + Playwright redirect test. |
+| R5 | medium | Hourly `sync_all_due` with `last_synced_at < cutoff` never recovers a never-synced account whose enqueue was lost. | **Accepted.** Durable `next_sync_at` schedule (F8, D9). |
+| R6 | medium | YouTube quota has no admission control; the breaker only reacts after degradation. | **Accepted.** Section 5.1 budget with reserved share and fair ordering (D10). |
+
+### Codex adversarial review, round 2 (2026-12-14): verdict "needs-attention", 5 findings
+
+| # | Sev | Finding | Response |
+|---|---|---|---|
+| R7 | high | Immutable CDN rule matched every `*.js`/`*.css`, but the login page uses stable names, so a fix could stay uncached for a year. | **Accepted.** Immutable only on fingerprinted Vite paths; stable names get `no-cache` + ETag; smoke test checks a new `app.js` is fetched (3.1). |
+| R8 | high | Quota budget held only in Redis resets after failover/eviction and overspends. | **Accepted.** Budget moved to a Postgres ledger with atomic reservations (5.1). |
+| R9 | high | `FOR UPDATE SKIP LOCKED` alone is not a lease; rows get re-enqueued after the selector commits. | **Accepted.** Durable claim with `sync_lease_until` + `sync_attempt_id`; workers write only if they still own the attempt (F8). |
+| R10 | high | Rolling deploy has no migration ordering or schema-version gate. | **Accepted.** Migrate task with advisory lock → worker → API; readiness requires the expected Alembic head; expand-only migrations; rollback = previous image (F6). Added to hosting requirements. |
+| R11 | high | The Node prototype has no Meta deauthorize/data-deletion handlers, yet its README says to register those callbacks. | **Accepted.** Prototype moved to `legacy/` and marked do-not-deploy; the Python backend implements both webhooks with signature and retry tests in M6. |
+
+### Codex adversarial review of M1 code (2026-12-14, security): verdict "needs-attention", 5 findings
+
+| # | Sev | Finding | Response |
+|---|---|---|---|
+| C1 | high | Redaction only covered dict keys and URL query strings; tokens/codes/emails in free text or exception messages were logged verbatim. | **Accepted.** `scrub_text()` now removes `key=value` secrets (incl. JSON-style), Bearer/Basic credentials, cookie headers, JWTs, emails and phone numbers from every string and from rendered tracebacks. 13 regression tests. |
+| C2 | high | Production could start with the localhost-only `ALLOWED_HOSTS` default and reject all real traffic while the container looked healthy. | **Accepted.** Production requires an explicit, non-local, non-wildcard `ALLOWED_HOSTS`. Health probes skip the host check (load balancers probe by IP), tested. |
+| C3 | high | Container `HEALTHCHECK` used liveness, so readiness/schema gate was ignored. | **Accepted in part.** Changing the container check to readiness would make orchestrators *restart* every instance during a DB/Redis blip (a self-made outage). Kept liveness for restarts; readiness is the load balancer's traffic check, now spelled out in `hosting-requirements.md` and the Dockerfile. |
+| C4 | medium | Proxy trust was an unvalidated Uvicorn default; an operator could set `*` and allow IP spoofing. | **Accepted.** New `FORWARDED_ALLOW_IPS` setting, required and non-wildcard in production, applied in-app (Uvicorn runs `--no-proxy-headers`). Trusted vs untrusted forwarding tested. |
+| C5 | medium | Unhandled 500s bypassed request-id and CORS middleware. | **Accepted.** `UnhandledErrorMiddleware` sits innermost, so a 500 gets CORS, `X-Request-ID` and security headers; tested with an allowed Origin. |
+
+### Codex recheck of M1 (2026-12-15, security): verdict "needs-attention", 3 findings + 1 found by Claude
+
+| # | Sev | Finding | Response |
+|---|---|---|---|
+| H1 | high | Plan 3.1 told CloudFront to strip `Host` (`AllViewerExceptHostHeader`) while the app now requires `Host` in `ALLOWED_HOSTS`: every non-health request would 400 behind a healthy-looking deploy. | **Accepted.** Contract changed to forward the viewer `Host` (or allow-list the origin hostname if the CDN rewrites it); spelled out in `hosting-requirements.md`; the staging smoke test checks a normal request through the real CDN. |
+| H2 | medium | Free-text redaction missed compound keys (`authorization_code=`, `oauth_code=`, `access-token:`, `X-Api-Key:`). | **Accepted.** Any key containing a sensitive word is redacted, with `status_code`/`error_code`/`exit_code` explicitly safe. 7 new regression cases. |
+| H3 | medium | `FORWARDED_ALLOW_IPS=` (empty) or malformed entries passed production validation. | **Accepted.** Production requires a non-empty list of valid IPs/CIDRs. 6 new tests. |
+| H4 | high | *(found by Claude while stress-testing C1)* The email pattern was quadratic: 100k characters without spaces took ~28 s to scrub, a log-line denial of service. | **Fixed.** All patterns bounded and start-anchored (worst case ~14 ms per 100k raw), strings capped at 8 KB before scrubbing (~1 ms), timing regression test. |
