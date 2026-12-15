@@ -15,7 +15,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.core.config import Settings, get_settings
 from app.core.errors import UnhandledErrorMiddleware, register_exception_handlers
-from app.core.flags import SettingsFlagSource
+from app.core.flags import DbFlagSource, FeatureFlags, FlagSource, SettingsFlagSource
 from app.core.health import ReadinessRegistry
 from app.core.logging import configure_logging
 from app.core.middleware import (
@@ -24,6 +24,8 @@ from app.core.middleware import (
     SecurityHeaders,
     SecurityHeadersMiddleware,
 )
+from app.db.schema import SchemaGate
+from app.db.session import Database, app_credentials
 from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
 
@@ -34,10 +36,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, json=not settings.is_development)
 
+    # Built eagerly but connects lazily: the first query opens the pool, so startup never waits on the database.
+    credentials = app_credentials(settings)
+    database = Database(credentials, settings) if credentials is not None else None
+    readiness = ReadinessRegistry()
+    flags: FlagSource
+    if database is not None:
+        flags = DbFlagSource(database.sessionmaker, defaults=FeatureFlags.from_settings(settings))
+        readiness.register("database", database.ping)
+        readiness.register("schema", SchemaGate(database).check)
+    else:  # development without a database (config forbids this anywhere else)
+        flags = SettingsFlagSource(settings)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # M2 registers the database check (and schema-version gate), M3 the Redis check, here.
-        yield
+        # M3 registers the Redis readiness check here.
+        try:
+            yield
+        finally:
+            if database is not None:
+                await database.dispose()
 
     app = FastAPI(
         title="PeachClub API",
@@ -50,8 +68,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=None if settings.is_production else f"{API_PREFIX}/openapi.json",
     )
     app.state.settings = settings
-    app.state.flags = SettingsFlagSource(settings)
-    app.state.readiness = ReadinessRegistry()
+    app.state.db = database
+    app.state.flags = flags
+    app.state.readiness = readiness
 
     security_headers = SecurityHeaders(hsts=not settings.is_development)
     register_exception_handlers(app, security_headers)

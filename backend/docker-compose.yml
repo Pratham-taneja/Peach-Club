@@ -1,17 +1,30 @@
 # Local development stack. Postgres and Redis listen on localhost only.
+# Start order mirrors production (plan F6): migrate (one-off) -> worker -> api.
+x-app-env: &app-env
+  DATABASE_URL: postgresql+asyncpg://peachclub_app:dev@postgres:5432/peachclub
+  MIGRATION_DATABASE_URL: postgresql+asyncpg://peachclub_migrator:dev@postgres:5432/peachclub
+  REDIS_URL: redis://redis:6379/0
+
 services:
+  migrate:
+    build: .
+    env_file: .env
+    environment: *app-env
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
   api:
     build: .
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://peachclub_app:dev@postgres:5432/peachclub
-      MIGRATION_DATABASE_URL: postgresql+asyncpg://peachclub_migrator:dev@postgres:5432/peachclub
-      REDIS_URL: redis://redis:6379/0
+      <<: *app-env
       ALLOWED_HOSTS: localhost,127.0.0.1,api
       FORWARDED_ALLOW_IPS: "127.0.0.1"
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
   # The ARQ worker arrives in milestone M6. Until then it sits behind a profile so `docker compose up` stays clean.
@@ -19,17 +32,23 @@ services:
     build: .
     profiles: ["worker"]
     env_file: .env
+    environment: *app-env
     command: ["arq", "app.workers.main.WorkerSettings"]
-    depends_on: [api]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: peachclub
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres  # local only; the app uses the least-privilege roles created in M2
+      POSTGRES_PASSWORD: postgres  # local only; the app and migrations use the least-privilege roles below
     ports: ["127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"]
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # First start of an empty volume: create peachclub_migrator / peachclub_app (password "dev").
+      - ./scripts/db_roles.sql:/scripts/db_roles.sql:ro
+      - ./scripts/dev/initdb.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d peachclub"]
       interval: 3s

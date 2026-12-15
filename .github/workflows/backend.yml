@@ -36,8 +36,10 @@ jobs:
         run: uv run ruff check . && uv run ruff format --check .
       - name: Types
         run: uv run mypy
-      - name: Tests
-        run: uv run pytest
+      - name: Tests (database tests run against the Postgres service; tests/db.py)
+        env:
+          TEST_DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: uv run pytest -ra
       - name: Dependency audit
         run: uv export --frozen --no-dev --no-hashes --format requirements-txt > /tmp/req.txt && uv run pip-audit -r /tmp/req.txt --strict
       - name: Docker image builds

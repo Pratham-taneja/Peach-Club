@@ -66,7 +66,8 @@ class Settings(BaseSettings):
     forwarded_allow_ips: CommaList = Field(default_factory=lambda: ["127.0.0.1"])
     log_level: str = "INFO"
 
-    # --- Database (wired up in M2) ---------------------------------------------------------------------------
+    # --- Database ----------------------------------------------------------------------------------------------
+    # Exactly one source per role: a URL (local dev) or an AWS Secrets Manager ARN (spec section 8.2).
     database_url: SecretStr | None = None
     migration_database_url: SecretStr | None = None
     db_secret_arn: str | None = None
@@ -75,7 +76,14 @@ class Settings(BaseSettings):
     db_ssl_root_cert: str | None = None
     db_pool_size: int = Field(default=10, ge=1)
     db_max_overflow: int = Field(default=10, ge=0)
-    db_statement_cache_size: int = Field(default=100, ge=0)  # set 0 behind RDS Proxy / pgbouncer
+    # Under load, waiting long for a pooled connection only piles requests up. Fail fast with a 503 instead.
+    db_pool_timeout_seconds: float = Field(default=5.0, gt=0)
+    db_connect_timeout_seconds: float = Field(default=5.0, gt=0)
+    # Client-side backstop per query. The server-side statement_timeout is set on the role (scripts/db_roles.sql).
+    db_command_timeout_seconds: float = Field(default=10.0, gt=0)
+    db_statement_cache_size: int = Field(default=100, ge=0)  # set 0 behind RDS Proxy / pgbouncer (decision D3)
+    # How long credentials read from Secrets Manager are reused before re-reading (picks up rotated passwords).
+    db_secret_cache_seconds: int = Field(default=300, ge=0)
     aws_region: str = "ap-south-1"
 
     # --- Redis (wired up in M3) ------------------------------------------------------------------------------
@@ -145,13 +153,23 @@ class Settings(BaseSettings):
             raise ValueError("CORS_ORIGINS must be an explicit allow-list; '*' is not allowed.")
         return [origin.rstrip("/") for origin in value]
 
+    @field_validator("database_url", "migration_database_url")
+    @classmethod
+    def _postgres_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not value.get_secret_value().startswith(("postgresql://", "postgresql+asyncpg://")):
+            raise ValueError("Database URLs must start with postgresql:// or postgresql+asyncpg://.")
+        return value
+
     @model_validator(mode="after")
     def _check_combinations(self) -> Self:
         if self.database_url is not None and self.db_secret_arn:
             raise ValueError("Set exactly one of DATABASE_URL or DB_SECRET_ARN, not both.")
+        if self.migration_database_url is not None and self.migration_db_secret_arn:
+            raise ValueError("Set exactly one of MIGRATION_DATABASE_URL or MIGRATION_DB_SECRET_ARN, not both.")
+        if not self.is_development and not self.database_configured:
+            # Development may run without a database (e.g. unit tests); a deployed environment never may.
+            raise ValueError(f"{self.env.value} needs DB_SECRET_ARN (or DATABASE_URL).")
         if self.is_production:
-            if self.database_url is None and not self.db_secret_arn:
-                raise ValueError("Production needs DB_SECRET_ARN (or DATABASE_URL).")
             if self.token_cipher is TokenCipherKind.LOCAL:
                 raise ValueError("TOKEN_CIPHER=local is not allowed in production; use kms.")
             if self.db_ssl_mode is not DbSslMode.VERIFY_FULL:
@@ -180,6 +198,10 @@ class Settings(BaseSettings):
     @property
     def is_development(self) -> bool:
         return self.env is Environment.DEVELOPMENT
+
+    @property
+    def database_configured(self) -> bool:
+        return self.database_url is not None or bool(self.db_secret_arn)
 
     @property
     def instagram_configured(self) -> bool:
