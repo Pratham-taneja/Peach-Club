@@ -117,3 +117,23 @@ def test_production_accepts_ip_and_cidr_proxy_trust() -> None:
         "10.0.0.0/16",
         "10.1.2.3",
     ]
+
+
+def test_deployed_environments_need_a_database() -> None:
+    with pytest.raises(ValidationError, match="staging needs DB_SECRET_ARN"):
+        make_settings(env="staging")
+    assert make_settings(env="staging", database_url="postgresql+asyncpg://u:p@h/db").database_configured
+
+
+def test_development_may_run_without_a_database() -> None:
+    assert not make_settings().database_configured
+
+
+def test_migration_url_and_secret_arn_are_mutually_exclusive() -> None:
+    with pytest.raises(ValidationError, match="MIGRATION_DATABASE_URL or MIGRATION_DB_SECRET_ARN"):
+        make_settings(migration_database_url="postgresql://u:p@h/db", migration_db_secret_arn="arn:x")
+
+
+def test_database_url_must_be_postgres() -> None:
+    with pytest.raises(ValidationError, match="postgresql"):
+        make_settings(database_url="mysql://u:p@h/db")

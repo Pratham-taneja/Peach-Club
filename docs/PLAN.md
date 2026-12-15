@@ -1,7 +1,7 @@
 # PeachClub Phase 1: Build Plan (v3)
 
 Status: **v3 after Codex adversarial review rounds 1 and 2 (11 findings, all accepted, see section 11).
-Decisions settled (section 9); owner owns hosting.**
+Decisions settled (section 9); owner owns hosting.** Progress: M1 done (commit `1f3232d`), M2 done (2026-12-15).
 
 Source of truth for behaviour: [`PEACHCLUB_BACKEND_SPEC.md`](PEACHCLUB_BACKEND_SPEC.md) (the spec).
 This plan covers how we get from what exists today to the spec, where the spec and the shipped frontend
@@ -265,3 +265,24 @@ The owner takes **hosting (D4)** and delegated the rest to the recommendations b
 | H2 | medium | Free-text redaction missed compound keys (`authorization_code=`, `oauth_code=`, `access-token:`, `X-Api-Key:`). | **Accepted.** Any key containing a sensitive word is redacted, with `status_code`/`error_code`/`exit_code` explicitly safe. 7 new regression cases. |
 | H3 | medium | `FORWARDED_ALLOW_IPS=` (empty) or malformed entries passed production validation. | **Accepted.** Production requires a non-empty list of valid IPs/CIDRs. 6 new tests. |
 | H4 | high | *(found by Claude while stress-testing C1)* The email pattern was quadratic: 100k characters without spaces took ~28 s to scrub, a log-line denial of service. | **Fixed.** All patterns bounded and start-anchored (worst case ~14 ms per 100k raw), strings capped at 8 KB before scrubbing (~1 ms), timing regression test. |
+
+### M2 database (2026-12-15): Codex review skipped
+
+Codex hit its usage limit on 2026-12-15 (resets 2027-01-13). The owner said to skip the Codex step until then, so
+M2 was checked locally only: ruff, mypy, 136 tests against a real Postgres, and a live outage test on the
+compose stack. **Run a Codex review of M2 once it's back** (focus: schema, roles, migration safety, flag cache).
+
+Choices made while building M2 that the review should look at:
+
+| # | Choice | Why |
+|---|---|---|
+| M2-1 | Credentials are fetched **per new connection** (cached 5 min) through SQLAlchemy's async creator, with one retry after an auth failure. The spec's `db/aws.py` lives in `app/db/credentials.py`. | A password read once at startup breaks every new connection after a Secrets Manager rotation. Startup also no longer depends on AWS being reachable. |
+| M2-2 | `statement_timeout` (5 s) and `idle_in_transaction_session_timeout` (15 s) are set **on the app role** in `db_roles.sql`, not per connection. | Startup parameters can pin or be dropped behind RDS Proxy; role settings always apply. asyncpg `command_timeout` (10 s) is a client-side backstop. |
+| M2-3 | `pool_timeout` 5 s, connect timeout 5 s. Database outages (connect failure, pool exhausted, statement timeout, failover) return **503 `service_unavailable` with `Retry-After: 5`**, never a 500. Logs show the error type and SQLSTATE only. | Priority 1: under load, fail fast instead of queueing. The exception text can contain SQL parameters (user data). |
+| M2-4 | The app role is narrowed below plain DML: read-only on `feature_flags` and `alembic_version`, no `UPDATE` on the append-only `metric_snapshots` / `audience_demographics`. | Kill switches are operator-only; history is append-only per spec. Cascading deletes still work (they run as the table owner), tested. |
+| M2-5 | Database `CHECK` constraints repeat the service rules that would corrupt data if a bug slipped through: lowercase handle format, at most 3 lanes, status values, E.164 phone. | Defence in depth; the service still validates first and returns friendly errors. |
+| M2-6 | `audience_demographics` index is `(social_account_id, audience, dimension, captured_at DESC)` instead of the spec's `(social_account_id, captured_at DESC)`. | Serves the plan 5 "latest per (audience, dimension)" `DISTINCT ON` query directly, and still serves per-account newest-first reads. |
+| M2-7 | `provider_quota_usage` has a `bucket` column in its key: `"app"` for YouTube's app-wide budget, an account id for Instagram's per-token budgets. | Plan 5.1 needs both kinds of budget; one table and one reservation statement cover them. The concurrent-reservation test races 10 connections. |
+| M2-8 | Kill switch cache: one refresh per process at a time (others keep the previous value), 1 s read timeout, 5 s back-off after a failure, fail closed only with nothing cached. A flag with no row uses the `FLAG_*` setting. | No query burst when 15 s caches expire under load; a slow database can't slow `/auth/providers`. |
+| M2-9 | Readiness = `database` (ping) + `schema` (gate). The schema gate is cached once it passes (schemas never move backwards). Deployed environments (staging, production) must configure a database; development may run without one. | Cheap probes; a misconfigured staging can't report ready. |
+| M2-10 | Migrations set `lock_timeout = 5s` and use `transaction_per_migration`. Downgrades raise. | A DDL statement waiting on a lock blocks all traffic on that table; better to fail the migration and retry. Rollback is "deploy the previous image" (F6). |

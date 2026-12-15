@@ -59,15 +59,17 @@ TLS everywhere, HTTP → HTTPS redirect, HSTS. Instagram rejects non-HTTPS OAuth
 | API settings your hosting must provide | `ALLOWED_HOSTS` = your public domain(s). `FORWARDED_ALLOW_IPS` = the load balancer's IPs or subnet CIDR (never `*`): only these may tell the app the real client IP. The app refuses to start in production without both. |
 | Worker | Same image, command `arq app.workers.main.WorkerSettings`. Runs as its **own service** so a sync backlog never slows logins. At least 1 instance; it needs no inbound traffic. |
 | Postgres | 16 (Aurora PostgreSQL in ap-south-1 per the spec). TLS with certificate verification. Private network only. Automated backups + point-in-time recovery + deletion protection. |
-| Connection pooler | Recommended when the API autoscales past a few instances (e.g. RDS Proxy). If used, set `DB_STATEMENT_CACHE_SIZE=0`. |
+| Connection pooler | Recommended when the API autoscales past a few instances (e.g. RDS Proxy). If used, set `DB_STATEMENT_CACHE_SIZE=0`. Each API/worker process holds up to 20 connections by default; sizing notes in [`aws-checklist.md`](aws-checklist.md). |
 | Redis | 7, managed, with replica + automatic failover, TLS (`rediss://`) and AUTH. Private network only. |
 | Secrets | A secrets manager, not plain env files on disk. |
 | Region | ap-south-1 (Mumbai) or as close to it as possible, for creator latency and data residency. |
 
 ## 7. Deploy order — MUST
 
-1. Run the one-off **migrate** task (same image, command `alembic upgrade head`). It takes a Postgres advisory
-   lock, so overlapping deploys can't migrate at the same time. If it fails, stop the deploy.
+1. Run the one-off **migrate** task (same image, command `alembic upgrade head`, with the migrator credentials
+   `MIGRATION_DB_SECRET_ARN`). It takes a Postgres advisory lock, so overlapping deploys can't migrate at the same
+   time. It must connect to the database **directly, not through a connection pooler**. If it fails, stop the
+   deploy. `backend/docker-compose.yml` shows the same order locally.
 2. Deploy the **worker**.
 3. Deploy the **API** (rolling, health-checked).
 

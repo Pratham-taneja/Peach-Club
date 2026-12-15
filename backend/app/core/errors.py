@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -56,6 +57,7 @@ class ErrorCode(StrEnum):
     CONNECT_FAILED = "connect_failed"
     PLATFORM_UNAVAILABLE = "platform_unavailable"
     SIGNUPS_PAUSED = "signups_paused"  # kill switch (F3)
+    SERVICE_UNAVAILABLE = "service_unavailable"  # database (or another dependency) briefly unreachable (F5)
     INTERNAL_ERROR = "internal_error"
 
 
@@ -86,6 +88,21 @@ class AppError(Exception):
         self.message = message
         self.status = int(status)
         self.details = details
+
+
+class DependencyUnavailableError(Exception):
+    """A dependency (the database) can't be reached right now. Becomes a 503 the client may retry (plan F5)."""
+
+
+# Failures that mean "the database is briefly unavailable", not "this code is wrong": connect refused or timed out,
+# pool exhausted, server-side statement timeout, a connection dropped by a failover.
+DATABASE_UNAVAILABLE_ERRORS: tuple[type[Exception], ...] = (
+    DependencyUnavailableError,
+    sa_exc.TimeoutError,
+    sa_exc.OperationalError,
+    sa_exc.InterfaceError,
+)
+RETRY_AFTER_SECONDS = "5"
 
 
 def error_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
@@ -129,6 +146,25 @@ def register_exception_handlers(app: FastAPI, security_headers: SecurityHeaders)
     async def _http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         code, message = _HTTP_STATUS_CODES.get(exc.status_code, (ErrorCode.INTERNAL_ERROR, "Request failed."))
         return _error_json(exc.status_code, code, message, headers=getattr(exc, "headers", None))
+
+    async def _dependency_unavailable(request: Request, exc: Exception) -> JSONResponse:
+        # Log the type and SQLSTATE only: the exception text can include SQL parameters (user data).
+        orig = getattr(exc, "orig", None)
+        log.warning(
+            "dependency_unavailable",
+            path=request.url.path,
+            error_type=type(exc).__name__,
+            sqlstate=getattr(orig, "sqlstate", None),
+        )
+        return _error_json(
+            503,
+            ErrorCode.SERVICE_UNAVAILABLE,
+            "We're having a temporary problem. Please try again in a moment.",
+            headers={"Retry-After": RETRY_AFTER_SECONDS},
+        )
+
+    for error_type in DATABASE_UNAVAILABLE_ERRORS:
+        app.add_exception_handler(error_type, _dependency_unavailable)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:

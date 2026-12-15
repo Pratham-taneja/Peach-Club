@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
-from fastapi.testclient import TestClient
+from typing import Annotated
 
-from app.core.errors import AppError, ErrorCode
+from fastapi import APIRouter, Depends, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import exc as sa_exc
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError, DependencyUnavailableError, ErrorCode
+from app.core.flags import SettingsFlagSource
+from app.core.health import ReadinessRegistry
+from app.db.session import get_session
 from app.main import create_app
 from tests.conftest import make_settings, production_settings
 
@@ -49,7 +56,8 @@ def test_security_headers_and_no_store_on_every_response(client: TestClient) -> 
 
 
 def test_hsts_outside_development() -> None:
-    with TestClient(create_app(make_settings(env="staging"))) as client:
+    staging = make_settings(env="staging", database_url="postgresql+asyncpg://u:p@127.0.0.1:1/db")
+    with TestClient(create_app(staging)) as client:
         assert "max-age" in client.get("/api/v1/health").headers["strict-transport-security"]
 
 
@@ -77,7 +85,11 @@ def test_untrusted_host_is_rejected(client: TestClient) -> None:
 
 def test_health_probes_skip_the_host_check() -> None:
     # Load balancers probe by instance IP; a strict Host allow-list must not mark every instance unhealthy.
-    with TestClient(create_app(production_settings())) as client:
+    app = create_app(production_settings())
+    # This test is about the host check only: no readiness checks, and flags from settings rather than the database.
+    app.state.readiness = ReadinessRegistry()
+    app.state.flags = SettingsFlagSource(production_settings())
+    with TestClient(app) as client:
         assert client.get("/api/v1/health", headers={"Host": "10.0.3.17:8000"}).status_code == 200
         assert client.get("/api/v1/health/ready", headers={"Host": "10.0.3.17:8000"}).status_code == 200
         assert client.get("/api/v1/auth/providers", headers={"Host": "10.0.3.17:8000"}).status_code == 400
@@ -104,6 +116,22 @@ def _app_with_test_routes(**overrides: object) -> TestClient:
     async def validate(days: int) -> dict[str, int]:
         return {"days": days}
 
+    @router.get("/api/v1/_test/pool-exhausted")
+    async def pool_exhausted() -> None:
+        raise sa_exc.TimeoutError("QueuePool limit of size 10 overflow 10 reached")
+
+    @router.get("/api/v1/_test/statement-timeout")
+    async def statement_timeout() -> None:
+        raise sa_exc.OperationalError("SELECT * FROM creators WHERE email = %s", {"email": "a@b.co"}, Exception())
+
+    @router.get("/api/v1/_test/db-unreachable")
+    async def db_unreachable() -> None:
+        raise DependencyUnavailableError("database connect failed")
+
+    @router.get("/api/v1/_test/needs-db")
+    async def needs_db(session: Annotated[AsyncSession, Depends(get_session)]) -> None:
+        return None
+
     app.include_router(router)
     return TestClient(app, raise_server_exceptions=False)
 
@@ -125,6 +153,23 @@ def test_unhandled_exception_hides_internals_and_keeps_security_headers() -> Non
     assert "secret internals" not in response.text
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_database_outages_are_a_retryable_503_without_details() -> None:
+    client = _app_with_test_routes()
+    for path in ("pool-exhausted", "statement-timeout", "db-unreachable"):
+        response = client.get(f"/api/v1/_test/{path}")
+        assert response.status_code == 503, path
+        assert response.json()["error"]["code"] == "service_unavailable"
+        assert response.headers["retry-after"] == "5"
+        assert "creators" not in response.text
+        assert "a@b.co" not in response.text
+
+
+def test_session_dependency_without_a_database_is_503() -> None:
+    response = _app_with_test_routes().get("/api/v1/_test/needs-db")
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "service_unavailable"
 
 
 def test_validation_error_does_not_echo_input() -> None:

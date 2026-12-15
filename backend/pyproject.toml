@@ -5,10 +5,14 @@ description = "PeachClub backend: creator sign-up, connected social accounts and
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "boto3>=1.45.0",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "sqlalchemy[asyncio]>=2.1.10",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.57.0",
 ]
@@ -41,6 +45,11 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["app"]
+
+[[tool.mypy.overrides]]
+# Untyped third-party packages from the spec's stack (no stub packages added: spec section 2).
+module = ["asyncpg", "asyncpg.*", "boto3", "boto3.*"]
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["tests.*"]
