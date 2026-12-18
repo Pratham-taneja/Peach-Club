@@ -7,9 +7,10 @@ connected accounts and stats sync. Python 3.12, FastAPI, Postgres 16, Redis 7.
 - Plan, decisions, failsafes and review log: [`../docs/PLAN.md`](../docs/PLAN.md)
 - What hosting must provide: [`../docs/hosting-requirements.md`](../docs/hosting-requirements.md)
 
-**Status:** M1 (skeleton) and M2 (database) are done: config, error format, redacting logs, security middleware,
-health and readiness probes, `GET /api/v1/auth/providers`, the Postgres schema with migrations, least-privilege
-roles and kill switches stored in the database. Sessions, providers and OAuth arrive in M3–M6.
+**Status:** M1 (skeleton), M2 (database) and M3 (security core) are done: config, error format, redacting logs,
+security middleware, health and readiness probes, `GET /api/v1/auth/providers`, the Postgres schema with
+migrations, least-privilege roles, database kill switches, token encryption, Redis sessions, CSRF checks, signed
+OAuth state and rate limiting. Providers, OAuth endpoints and workers arrive in M4–M6.
 
 ## Run locally
 
@@ -44,13 +45,16 @@ uv run uvicorn --factory app.main:create_app --reload --no-proxy-headers
 ```bash
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
-TEST_DATABASE_ADMIN_URL=postgresql://postgres:postgres@localhost:5432/postgres uv run pytest
+TEST_DATABASE_ADMIN_URL=postgresql://postgres:postgres@localhost:5432/postgres \
+TEST_REDIS_URL=redis://localhost:6379/15 uv run pytest
 ```
 
 `TEST_DATABASE_ADMIN_URL` is the **compose** Postgres superuser: use your `POSTGRES_HOST_PORT`, and never point it
 at a Postgres you use for anything else (it creates roles and resets their passwords). The tests create a
 fresh `peachclub_test` database, apply the roles script and migrations, and test against the real thing. Without
 the variable, database tests are skipped. The fixture refuses non-local hosts because it resets role passwords.
+`TEST_REDIS_URL` works the same way for Redis tests; they flush the given database number, so use one nothing else
+uses (15).
 
 CI (`../.github/workflows/backend.yml`) runs all of it, plus `pip-audit` and a Docker image build.
 
@@ -66,6 +70,18 @@ CI (`../.github/workflows/backend.yml`) runs all of it, plus `pip-audit` and a D
 - **Sessions:** depend on `app.db.session.get_session` in routers and pass the session to services. Services commit.
 - **Outages:** database failures become `503 service_unavailable` with `Retry-After`, never a 500.
 - **AWS:** [`../docs/aws-checklist.md`](../docs/aws-checklist.md).
+
+## Security core (M3)
+
+- **Token encryption:** `app/core/crypto.py`. `app.state.cipher` is built at startup (`TOKEN_CIPHER=local` with
+  `TOKEN_ENC_KEYS` in development, `kms` in production). Ciphertext is `v1:<key_id>:<base64>`; rotate by adding a
+  key and switching `TOKEN_ENC_ACTIVE_KEY_ID`, keeping old keys for decryption.
+- **Sessions:** `app/core/security.py` `SessionStore` (Redis stores only the SHA-256 of the token, 30-day sliding
+  expiry). In routes, depend on `current_creator` (or `limit_creator_requests`, which adds the 120/min limit) from
+  `app/modules/auth/deps.py`. Cookie-authenticated mutations need `X-PeachClub-Client: web` and a same-site Origin.
+- **Rate limits:** `Depends(rate_limit_dependency("scope", limit=..., window_seconds=...))`, per IP by default.
+  Redis outages fall back to per-process counters; the edge WAF is the overall cap.
+- **OAuth state:** `sign_oauth_state` / `verify_oauth_state` (HMAC-SHA256 with `SECRET_KEY`, 10 minutes).
 
 ## Layout
 
@@ -90,8 +106,8 @@ tests/integration    HTTP-level behaviour and real-Postgres tests (tests/db.py)
 - **Kill switches:** `GET /api/v1/auth/providers` reports which platforms are usable. Flip a row in the
   `feature_flags` table to pause sign-ups, a platform, or syncing (SQL in `../docs/aws-checklist.md`); every
   process picks it up within 15 s. If the table can't be read on a cold start, sign-ups fail closed.
-- **Readiness:** dependencies register a check on `app.state.readiness` (today: `database`, `schema`); the
-  endpoint returns 503 if any fails. The container health check uses liveness, so a database blip never
+- **Readiness:** dependencies register a check on `app.state.readiness` (today: `database`, `schema`, `redis`);
+  the endpoint returns 503 if any fails. The container health check uses liveness, so a database blip never
   restarts containers.
 
 ## Database CA bundle (production)

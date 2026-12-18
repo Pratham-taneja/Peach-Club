@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
+import pytest
 from fastapi import APIRouter, Depends, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import exc as sa_exc
@@ -56,7 +57,9 @@ def test_security_headers_and_no_store_on_every_response(client: TestClient) -> 
 
 
 def test_hsts_outside_development() -> None:
-    staging = make_settings(env="staging", database_url="postgresql+asyncpg://u:p@127.0.0.1:1/db")
+    staging = make_settings(
+        env="staging", database_url="postgresql+asyncpg://u:p@127.0.0.1:1/db", redis_url="redis://127.0.0.1:1/0"
+    )
     with TestClient(create_app(staging)) as client:
         assert "max-age" in client.get("/api/v1/health").headers["strict-transport-security"]
 
@@ -83,6 +86,7 @@ def test_untrusted_host_is_rejected(client: TestClient) -> None:
     assert response.headers["x-frame-options"] == "DENY"
 
 
+@pytest.mark.usefixtures("production_app_without_aws")
 def test_health_probes_skip_the_host_check() -> None:
     # Load balancers probe by instance IP; a strict Host allow-list must not mark every instance unhealthy.
     app = create_app(production_settings())
@@ -190,6 +194,7 @@ def test_cors_allows_listed_origin_only(client: TestClient) -> None:
     assert "access-control-allow-origin" not in denied.headers
 
 
+@pytest.mark.usefixtures("production_app_without_aws")
 def test_docs_and_openapi_hidden_in_production() -> None:
     with TestClient(create_app(production_settings(allowed_hosts="testserver"))) as client:
         assert client.get("/api/v1/docs").status_code == 404

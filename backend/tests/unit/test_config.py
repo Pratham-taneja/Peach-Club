@@ -86,8 +86,13 @@ def _production_without(field: str) -> dict[str, Any]:
         "db_ssl_root_cert": "/c.pem",
         "allowed_hosts": "peach.club",
         "forwarded_allow_ips": "10.0.0.0/16",
+        "frontend_url": "https://peach.club",
+        "api_base_url": "https://peach.club",
+        "redis_url": "rediss://redis.internal:6379/0",
+        "token_data_keys_encrypted": '{"k1": "blob"}',
+        "token_enc_active_key_id": "k1",
     }
-    del values[field]
+    values.pop(field, None)
     return values
 
 
@@ -121,8 +126,9 @@ def test_production_accepts_ip_and_cidr_proxy_trust() -> None:
 
 def test_deployed_environments_need_a_database() -> None:
     with pytest.raises(ValidationError, match="staging needs DB_SECRET_ARN"):
-        make_settings(env="staging")
-    assert make_settings(env="staging", database_url="postgresql+asyncpg://u:p@h/db").database_configured
+        make_settings(env="staging", redis_url="redis://localhost:6379/0")
+    staging = make_settings(env="staging", database_url="postgresql+asyncpg://u:p@h/db", redis_url="redis://r:6379/0")
+    assert staging.database_configured
 
 
 def test_development_may_run_without_a_database() -> None:
@@ -137,3 +143,32 @@ def test_migration_url_and_secret_arn_are_mutually_exclusive() -> None:
 def test_database_url_must_be_postgres() -> None:
     with pytest.raises(ValidationError, match="postgresql"):
         make_settings(database_url="mysql://u:p@h/db")
+
+
+def test_the_full_production_example_is_valid() -> None:
+    assert Settings(**_production_without("nothing")).is_production
+
+
+@pytest.mark.parametrize("field", ["frontend_url", "api_base_url"])
+def test_production_needs_explicit_public_urls(field: str) -> None:
+    with pytest.raises(ValidationError, match=field.upper()):
+        Settings(**_production_without(field))
+    with pytest.raises(ValidationError, match=field.upper()):
+        production_settings(**{field: "http://localhost:5173"})
+
+
+@pytest.mark.parametrize("field", ["token_data_keys_encrypted", "token_enc_active_key_id"])
+def test_production_needs_kms_data_keys(field: str) -> None:
+    with pytest.raises(ValidationError, match="TOKEN_DATA_KEYS_ENCRYPTED"):
+        Settings(**_production_without(field))
+
+
+@pytest.mark.parametrize("env", ["staging", "production"])
+def test_deployed_environments_need_redis(env: str) -> None:
+    values = {**_production_without("redis_url"), "env": env}
+    with pytest.raises(ValidationError, match="REDIS_URL"):
+        Settings(**values)
+
+
+def test_development_may_run_without_redis() -> None:
+    assert make_settings().redis_url is None

@@ -64,10 +64,15 @@ or put **RDS Proxy** in front (decision D3):
 - [ ] The **migrate task connects to the cluster writer endpoint directly, never through the proxy.** Advisory
       locks and DDL need a real session.
 
-## Redis (milestone M3, listed here so it's set up together)
+## Redis and token encryption (milestone M3)
 
-- [ ] ElastiCache Redis 7, Multi-AZ with automatic failover, **in-transit encryption** and **AUTH** on
-      (`REDIS_URL=rediss://...`).
+- [ ] ElastiCache Redis 7, **cluster mode disabled** (one shard with a replica), Multi-AZ with automatic
+      failover, **in-transit encryption** and **AUTH** on (`REDIS_URL=rediss://...`). Cluster mode would break
+      "log out everywhere", which touches keys across shards.
+- [ ] `maxclients` comfortably above processes × `REDIS_MAX_CONNECTIONS` (default 50 per process).
+- [ ] Production also needs `TOKEN_CIPHER=kms`, `TOKEN_DATA_KEYS_ENCRYPTED` (each 32-byte data key encrypted with
+      the KMS key, as a JSON map by key id) and `TOKEN_ENC_ACTIVE_KEY_ID`. The API task role needs `kms:Decrypt`
+      on that key only; the app unwraps the data keys once at startup.
 
 ## Kill switches
 

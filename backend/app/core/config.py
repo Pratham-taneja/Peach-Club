@@ -12,6 +12,7 @@ import ipaddress
 from enum import StrEnum
 from functools import lru_cache
 from typing import Annotated, Self
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -86,10 +87,13 @@ class Settings(BaseSettings):
     db_secret_cache_seconds: int = Field(default=300, ge=0)
     aws_region: str = "ap-south-1"
 
-    # --- Redis (wired up in M3) ------------------------------------------------------------------------------
-    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
+    # --- Redis: sessions and rate limits (M3) ----------------------------------------------------------------
+    # Optional in development (no sessions, in-memory rate limits); required in staging and production.
+    redis_url: SecretStr | None = None
+    # Per-process cap, so autoscaling can't exhaust Redis's client limit. When full, calls fail fast (handled).
+    redis_max_connections: int = Field(default=50, ge=1)
 
-    # --- Token encryption (wired up in M3) -------------------------------------------------------------------
+    # --- Token encryption (M3) -------------------------------------------------------------------------------
     token_cipher: TokenCipherKind = TokenCipherKind.LOCAL
     token_enc_keys: SecretStr | None = None
     token_enc_active_key_id: str | None = None
@@ -166,29 +170,42 @@ class Settings(BaseSettings):
             raise ValueError("Set exactly one of DATABASE_URL or DB_SECRET_ARN, not both.")
         if self.migration_database_url is not None and self.migration_db_secret_arn:
             raise ValueError("Set exactly one of MIGRATION_DATABASE_URL or MIGRATION_DB_SECRET_ARN, not both.")
-        if not self.is_development and not self.database_configured:
-            # Development may run without a database (e.g. unit tests); a deployed environment never may.
-            raise ValueError(f"{self.env.value} needs DB_SECRET_ARN (or DATABASE_URL).")
+        if not self.is_development:
+            # Development may run without a database or Redis (e.g. unit tests); a deployed environment never may.
+            if not self.database_configured:
+                raise ValueError(f"{self.env.value} needs DB_SECRET_ARN (or DATABASE_URL).")
+            if self.redis_url is None:
+                raise ValueError(f"{self.env.value} needs REDIS_URL.")
         if self.is_production:
-            if self.token_cipher is TokenCipherKind.LOCAL:
-                raise ValueError("TOKEN_CIPHER=local is not allowed in production; use kms.")
-            if self.db_ssl_mode is not DbSslMode.VERIFY_FULL:
-                raise ValueError("Production requires DB_SSL_MODE=verify-full.")
-            local_only = set(self.allowed_hosts) <= _LOCAL_HOSTS
-            if "allowed_hosts" not in self.model_fields_set or local_only or "*" in self.allowed_hosts:
-                raise ValueError("Production needs an explicit ALLOWED_HOSTS with the public domain(s), no '*'.")
-            if "forwarded_allow_ips" not in self.model_fields_set or not self.forwarded_allow_ips:
-                raise ValueError("Production needs an explicit FORWARDED_ALLOW_IPS (load balancer IPs/CIDRs), no '*'.")
-            for entry in self.forwarded_allow_ips:
-                try:
-                    ipaddress.ip_network(entry, strict=False)
-                except ValueError:
-                    raise ValueError(
-                        f"FORWARDED_ALLOW_IPS entry {entry!r} is not an IP address or CIDR (and '*' is not allowed)."
-                    ) from None
+            self._validate_production()
         if self.db_ssl_mode is DbSslMode.VERIFY_FULL and not self.db_ssl_root_cert:
             raise ValueError("DB_SSL_MODE=verify-full needs DB_SSL_ROOT_CERT (path to the RDS CA bundle).")
         return self
+
+    def _validate_production(self) -> None:
+        if self.token_cipher is TokenCipherKind.LOCAL:
+            raise ValueError("TOKEN_CIPHER=local is not allowed in production; use kms.")
+        if self.token_data_keys_encrypted is None or not self.token_enc_active_key_id:
+            raise ValueError("TOKEN_CIPHER=kms needs TOKEN_DATA_KEYS_ENCRYPTED and TOKEN_ENC_ACTIVE_KEY_ID.")
+        for name in ("frontend_url", "api_base_url"):
+            # CSRF origin checks and OAuth redirects are built from these; a localhost default would break both.
+            host = (urlsplit(getattr(self, name)).hostname or "").lower()
+            if name not in self.model_fields_set or not host or host in _LOCAL_HOSTS:
+                raise ValueError(f"Production needs an explicit, non-local {name.upper()}.")
+        if self.db_ssl_mode is not DbSslMode.VERIFY_FULL:
+            raise ValueError("Production requires DB_SSL_MODE=verify-full.")
+        local_only = set(self.allowed_hosts) <= _LOCAL_HOSTS
+        if "allowed_hosts" not in self.model_fields_set or local_only or "*" in self.allowed_hosts:
+            raise ValueError("Production needs an explicit ALLOWED_HOSTS with the public domain(s), no '*'.")
+        if "forwarded_allow_ips" not in self.model_fields_set or not self.forwarded_allow_ips:
+            raise ValueError("Production needs an explicit FORWARDED_ALLOW_IPS (load balancer IPs/CIDRs), no '*'.")
+        for entry in self.forwarded_allow_ips:
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError:
+                raise ValueError(
+                    f"FORWARDED_ALLOW_IPS entry {entry!r} is not an IP address or CIDR (and '*' is not allowed)."
+                ) from None
 
     # --- Derived values ----------------------------------------------------------------------------------
     @property
@@ -202,6 +219,13 @@ class Settings(BaseSettings):
     @property
     def database_configured(self) -> bool:
         return self.database_url is not None or bool(self.db_secret_arn)
+
+    @property
+    def token_cipher_configured(self) -> bool:
+        """Whether token encryption is set up. Production always is (validated above)."""
+        if self.token_cipher is TokenCipherKind.KMS:
+            return True
+        return self.token_enc_keys is not None or bool(self.token_enc_active_key_id)
 
     @property
     def instagram_configured(self) -> bool:

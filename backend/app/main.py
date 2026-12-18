@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.core.config import Settings, get_settings
+from app.core.crypto import TokenCipher, build_token_cipher
 from app.core.errors import UnhandledErrorMiddleware, register_exception_handlers
 from app.core.flags import DbFlagSource, FeatureFlags, FlagSource, SettingsFlagSource
 from app.core.health import ReadinessRegistry
@@ -24,6 +25,9 @@ from app.core.middleware import (
     SecurityHeaders,
     SecurityHeadersMiddleware,
 )
+from app.core.rate_limit import RateLimiter
+from app.core.redis import RedisCircuit, check_redis_readiness, create_redis_client
+from app.core.security import SessionStore
 from app.db.schema import SchemaGate
 from app.db.session import Database, app_credentials
 from app.modules.auth.router import router as auth_router
@@ -48,12 +52,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     else:  # development without a database (config forbids this anywhere else)
         flags = SettingsFlagSource(settings)
 
+    # Redis: sessions and rate limits. Also lazy. One circuit per process, shared, so an outage is detected once.
+    redis = None
+    sessions: SessionStore | None = None
+    circuit = RedisCircuit()
+    if settings.redis_url is not None:
+        redis = create_redis_client(
+            settings.redis_url.get_secret_value(), max_connections=settings.redis_max_connections
+        )
+        sessions = SessionStore(redis, circuit)
+        readiness.register("redis", lambda: check_redis_readiness(redis))
+    rate_limiter = RateLimiter(redis, circuit)  # without Redis: per-process counters only (development)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # M3 registers the Redis readiness check here.
+        # The token cipher is built at startup: in production it unwraps the data keys with KMS exactly once
+        # (spec 8.3), and a misconfiguration should stop the deploy rather than fail the first sign-up.
+        if settings.token_cipher_configured:
+            app.state.cipher = await build_token_cipher(settings)
         try:
             yield
         finally:
+            if redis is not None:
+                await redis.aclose()
             if database is not None:
                 await database.dispose()
 
@@ -71,6 +92,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = database
     app.state.flags = flags
     app.state.readiness = readiness
+    app.state.redis = redis
+    app.state.sessions = sessions
+    app.state.rate_limiter = rate_limiter
+    cipher: TokenCipher | None = None  # set in lifespan when configured; services needing it check (M5)
+    app.state.cipher = cipher
 
     security_headers = SecurityHeaders(hsts=not settings.is_development)
     register_exception_handlers(app, security_headers)

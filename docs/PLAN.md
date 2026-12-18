@@ -1,7 +1,7 @@
 # PeachClub Phase 1: Build Plan (v3)
 
 Status: **v3 after Codex adversarial review rounds 1 and 2 (11 findings, all accepted, see section 11).
-Decisions settled (section 9); owner owns hosting.** Progress: M1 done (commit `1f3232d`), M2 done (2026-12-15).
+Decisions settled (section 9); owner owns hosting.** Progress: M1 done (commit `1f3232d`), M2 done (`ac3f04f`), M3 done (2026-12-15, built by the second maintainer, reviewed and integrated by Claude).
 
 Source of truth for behaviour: [`PEACHCLUB_BACKEND_SPEC.md`](PEACHCLUB_BACKEND_SPEC.md) (the spec).
 This plan covers how we get from what exists today to the spec, where the spec and the shipped frontend
@@ -286,3 +286,31 @@ Choices made while building M2 that the review should look at:
 | M2-8 | Kill switch cache: one refresh per process at a time (others keep the previous value), 1 s read timeout, 5 s back-off after a failure, fail closed only with nothing cached. A flag with no row uses the `FLAG_*` setting. | No query burst when 15 s caches expire under load; a slow database can't slow `/auth/providers`. |
 | M2-9 | Readiness = `database` (ping) + `schema` (gate). The schema gate is cached once it passes (schemas never move backwards). Deployed environments (staging, production) must configure a database; development may run without one. | Cheap probes; a misconfigured staging can't report ready. |
 | M2-10 | Migrations set `lock_timeout = 5s` and use `transaction_per_migration`. Downgrades raise. | A DDL statement waiting on a lock blocks all traffic on that table; better to fail the migration and retry. Rollback is "deploy the previous image" (F6). |
+
+### M3 handoff review (2026-12-15): built by the second maintainer, reviewed by Claude (Codex still paused)
+
+The M3 zip had two parts: new modules to drop in (`crypto.py`, `redis.py`, `rate_limit.py`, `security.py`,
+`auth/deps.py`, three test files) and "reference" versions of existing files to merge by hand. The new modules
+are good: AES-256-GCM with the version and key id bound as associated data, hashed session tokens, atomic Lua
+rate-limit windows, constant-time comparisons, connect-mode session binding, `Sec-Fetch-Site` as a second CSRF
+signal. All adopted. Findings and what was done:
+
+| # | Sev | Finding | Response |
+|---|---|---|---|
+| K1 | high | The reference `config.py`, `errors.py`, `main.py` and tests were written against a different M2. Copying them would have removed the M2 503 handling, rotation-safe credentials, schema gate and their tests. | **Not copied.** Only the M3 parts were merged: optional `REDIS_URL`, production URL checks, `AppError.headers`, wiring of Redis, sessions, rate limiter and cipher. |
+| K2 | medium | During a Redis hang every request would wait the 2 s socket timeout (rate limiter, then session lookup), so a Redis problem would slow the whole API. | **Fixed.** A shared per-process `RedisCircuit`: after one failure, Redis is skipped for 5 s; rate limits use the in-memory fallback and session lookups fail at once with "please log in again". Readiness still probes Redis directly. Tested (20 requests in under 3 s with Redis unreachable). |
+| K3 | medium | `verify_oauth_state` raised `UnicodeEncodeError` (a 500) for a tampered state cookie with non-ASCII characters. | **Fixed:** a clean 400 `state_mismatch`. Tested. |
+| K4 | medium | The Redis connection pool was unbounded per process; autoscaling could exhaust Redis's client limit. | **Fixed:** `REDIS_MAX_CONNECTIONS` (default 50); a full pool fails fast and is handled like an outage. |
+| K5 | medium | With `TOKEN_CIPHER=kms` but no `TOKEN_DATA_KEYS_ENCRYPTED`, production only failed at startup inside the container. | **Fixed:** configuration validation rejects it before startup. Staging and production also require `REDIS_URL`. Production requires explicit non-local `FRONTEND_URL` and `API_BASE_URL` (adopted from the handoff). |
+| K6 | low | "Log out everywhere" uses a Lua script that touches keys it isn't given, which Redis Cluster rejects. | **Accepted, documented:** ElastiCache with cluster mode disabled (`aws-checklist.md`, `hosting-requirements.md`). |
+| K7 | low | Tests referenced fixtures that don't exist here (`migrated_db`, `redis_url()`, `get_db_session`) and per-request cookies (deprecated in Starlette). | **Adapted** to `tests/db.py` and a new `tests/redis_support.py` (local-only, uses Redis DB 15, flushes only that). |
+| K8 | low | Tests that build production apps would have tried KMS / Secrets Manager. | **Fixed:** every test runs with a stub `boto3` that refuses all AWS calls; production-app tests use a local test key. |
+
+Dependencies added: `cryptography`, `redis` (both in spec section 2). 171 tests pass with real Postgres and Redis;
+`pip-audit` clean; the compose stack's readiness covers `database`, `schema` and `redis`, and a live Redis outage
+returned 503 in 0.03 s and recovered by itself. **Run a Codex review of M2 + M3 once it's back.**
+
+**Known flaky test (2026-12-18):** `test_current_creator_csrf_sliding_cookie_and_rate_limiting` saw `/health/ready`
+return 503 twice in about 70 full runs on a laptop that had just woken from idle (both runs were slow), then passed
+55 runs in a row. Most likely a readiness check hit its 2 s timeout on a cold connection. The assertion now prints
+which check failed; if it recurs, look there first.
