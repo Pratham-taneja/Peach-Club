@@ -82,12 +82,14 @@ class AppError(Exception):
         message: str,
         status: int = HTTPStatus.BAD_REQUEST,
         details: Any | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status = int(status)
         self.details = details
+        self.headers = headers  # e.g. Retry-After on 429
 
 
 class DependencyUnavailableError(Exception):
@@ -131,7 +133,7 @@ def register_exception_handlers(app: FastAPI, security_headers: SecurityHeaders)
 
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
-        return _error_json(exc.status, exc.code, exc.message, exc.details)
+        return _error_json(exc.status, exc.code, exc.message, exc.details, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

@@ -60,7 +60,7 @@ TLS everywhere, HTTP → HTTPS redirect, HSTS. Instagram rejects non-HTTPS OAuth
 | Worker | Same image, command `arq app.workers.main.WorkerSettings`. Runs as its **own service** so a sync backlog never slows logins. At least 1 instance; it needs no inbound traffic. |
 | Postgres | 16 (Aurora PostgreSQL in ap-south-1 per the spec). TLS with certificate verification. Private network only. Automated backups + point-in-time recovery + deletion protection. |
 | Connection pooler | Recommended when the API autoscales past a few instances (e.g. RDS Proxy). If used, set `DB_STATEMENT_CACHE_SIZE=0`. Each API/worker process holds up to 20 connections by default; sizing notes in [`aws-checklist.md`](aws-checklist.md). |
-| Redis | 7, managed, with replica + automatic failover, TLS (`rediss://`) and AUTH. Private network only. |
+| Redis | 7, managed, **cluster mode disabled**, with replica + automatic failover, TLS (`rediss://`) and AUTH. Private network only. |
 | Secrets | A secrets manager, not plain env files on disk. |
 | Region | ap-south-1 (Mumbai) or as close to it as possible, for creator latency and data residency. |
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -11,9 +12,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.db.credentials import DbCredentials, SecretsManagerCredentials
+from app.core.crypto import LocalKeyCipher
 from app.main import create_app
 from tests.db import test_database  # noqa: F401 - real-Postgres fixture (tests/db.py), shared by all tests
+from tests.redis_support import clean_redis  # noqa: F401 - real-Redis fixture (tests/redis_support.py)
 
 TEST_SECRET = base64.b64encode(b"x" * 32).decode()
 # A throwaway self-signed CA certificate (its private key was discarded), so verify-full settings can build a real
@@ -42,20 +44,39 @@ def production_settings(**overrides: Any) -> Settings:
         "db_ssl_root_cert": TEST_CA_BUNDLE,
         "allowed_hosts": "peach.club,testserver",
         "forwarded_allow_ips": "10.0.0.0/16",
+        "frontend_url": "https://peach.club",
+        "api_base_url": "https://peach.club",
+        "redis_url": "rediss://redis.internal:6379/0",
+        "token_data_keys_encrypted": '{"k1": "ZmFrZS1rbXMtYmxvYg=="}',  # fake KMS blob; tests never call KMS
+        "token_enc_active_key_id": "k1",
     }
     values.update(overrides)
     return make_settings(**values)
 
 
+class _NoAws:
+    """Stands in for boto3 in every test: any AWS client (Secrets Manager, KMS) fails instead of calling AWS."""
+
+    @staticmethod
+    def client(service: str, **_: object) -> object:
+        raise ConnectionError(f"AWS calls are disabled in tests ({service})")
+
+
 @pytest.fixture(autouse=True)
 def _no_aws_calls(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Tests never talk to AWS, even on a machine with AWS credentials. Production settings use a fake secret ARN;
-    any code path that would read it fails here instead of calling Secrets Manager."""
+    """Tests never talk to AWS, even on a machine with AWS credentials. Production settings use fake ARNs and
+    key blobs; code that would use them gets an error here. Tests that need a fake AWS service patch it again."""
+    monkeypatch.setitem(sys.modules, "boto3", _NoAws)
 
-    def refuse(_: SecretsManagerCredentials) -> DbCredentials:
-        raise ConnectionError("AWS calls are disabled in tests")
 
-    monkeypatch.setattr(SecretsManagerCredentials, "_fetch", refuse)
+@pytest.fixture
+def production_app_without_aws(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a production-settings app start in tests: a local test key instead of unwrapping data keys with KMS."""
+
+    async def local_cipher(_: Settings) -> LocalKeyCipher:
+        return LocalKeyCipher({"k1": b"t" * 32}, "k1")
+
+    monkeypatch.setattr("app.main.build_token_cipher", local_cipher)
 
 
 @pytest.fixture
