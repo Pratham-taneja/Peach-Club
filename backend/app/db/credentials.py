@@ -88,7 +88,9 @@ class SecretsManagerCredentials:
         self._region = region
         self._cache_seconds = cache_seconds
         self._cached: DbCredentials | None = None
-        self._fetched_at = 0.0
+        # None means "re-read on the next get()". Not 0.0: time.monotonic() counts from boot on Linux, so on a
+        # host up for less than cache_seconds a 0.0 timestamp would still look fresh.
+        self._fetched_at: float | None = None
         self._lock = asyncio.Lock()
         self._client: Any = None
 
@@ -108,10 +110,10 @@ class SecretsManagerCredentials:
             return self._cached
 
     def invalidate(self) -> None:
-        self._fetched_at = 0.0  # keep the old value as a fallback, but re-read on the next get()
+        self._fetched_at = None  # keep the old value as a fallback, but re-read on the next get()
 
     def _expired(self) -> bool:
-        return time.monotonic() - self._fetched_at >= self._cache_seconds
+        return self._fetched_at is None or time.monotonic() - self._fetched_at >= self._cache_seconds
 
     def _fetch(self) -> DbCredentials:
         if self._client is None:

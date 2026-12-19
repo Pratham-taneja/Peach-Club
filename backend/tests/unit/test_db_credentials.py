@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import asyncpg
@@ -12,6 +13,7 @@ from pydantic import SecretStr
 
 from app.core.config import DbSslMode
 from app.core.errors import DependencyUnavailableError
+from app.db import credentials as credentials_module
 from app.db import session as session_module
 from app.db.credentials import (
     DatabaseConfigError,
@@ -95,6 +97,17 @@ async def test_invalidate_rereads_the_rotated_secret() -> None:
     await source.get()
     source.password = "rotated"
     assert (await source.get()).password.get_secret_value() == "first"  # still cached
+    source.invalidate()
+    assert (await source.get()).password.get_secret_value() == "rotated"
+
+
+async def test_invalidate_works_on_a_freshly_booted_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    # time.monotonic() counts from boot on Linux; a new container or CI runner can be up for less than the cache
+    # lifetime. Invalidation must not depend on uptime (this failed only in CI before the fix).
+    monkeypatch.setattr(credentials_module, "time", SimpleNamespace(monotonic=lambda: 12.0))
+    source = FakeSecrets()
+    await source.get()
+    source.password = "rotated"
     source.invalidate()
     assert (await source.get()).password.get_secret_value() == "rotated"
 
