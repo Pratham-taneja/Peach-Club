@@ -4,6 +4,8 @@
 !.env.example
 *.pem
 !**/certs/.gitkeep
+# Throwaway test CA (certificate only, private key discarded): CI needs it for the verify-full tests.
+!backend/tests/fixtures/test-ca.pem
 
 # Python
 .venv/
