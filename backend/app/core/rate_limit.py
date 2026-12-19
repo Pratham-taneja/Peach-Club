@@ -93,7 +93,7 @@ class RateLimiter:
         self._circuit = circuit or RedisCircuit()
         self._fallback = InMemoryWindowLimiter()
         self._script = redis.register_script(_FIXED_WINDOW_LUA) if redis is not None else None
-        self._last_fallback_warn = 0.0
+        self._last_fallback_warn = -math.inf  # not 0.0: monotonic time can be under 30 s on a fresh host
 
     async def hit(self, scope: str, identifier: str, *, limit: int, window_seconds: int) -> RateLimitResult:
         now_epoch = int(time.time())
