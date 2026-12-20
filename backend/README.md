@@ -70,6 +70,9 @@ CI (`../.github/workflows/backend.yml`) runs all of it, plus `pip-audit` and a D
 - **Sessions:** depend on `app.db.session.get_session` in routers and pass the session to services. Services commit.
 - **Outages:** database failures become `503 service_unavailable` with `Retry-After`, never a 500.
 - **AWS:** [`../docs/aws-checklist.md`](../docs/aws-checklist.md).
+- **Layout:** site on `peachclub.live` (Hostinger), API on `api.peachclub.live`: settings in
+  [`../docs/hosting-requirements.md`](../docs/hosting-requirements.md) section 1. Production refuses combinations
+  that would break login in browsers.
 
 ## Security core (M3)
 
