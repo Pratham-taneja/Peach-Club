@@ -25,6 +25,50 @@ DEFAULT_LANES = "beauty,fashion,lifestyle,food,tech,fitness,comedy,travel"
 
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url.strip())
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+
+def frontend_api_layout_problem(
+    frontend_url: str, api_base_url: str, cors_origins: list[str], allowed_hosts: list[str]
+) -> str | None:
+    """Why this production site/API layout would fail in browsers, or None if it works.
+
+    Two layouts are supported (docs/hosting-requirements.md):
+    - one domain: the site and ``/api`` on the same origin (e.g. behind CloudFront);
+    - split: the site on ``peachclub.live`` and the API on ``api.peachclub.live``.
+
+    The split layout only works if the API is a subdomain of the site's domain: the session cookie is
+    ``SameSite=Lax`` and host-only, so browsers send it with the site's API calls only when both are the same site.
+    """
+    for name, url in (
+        ("FRONTEND_URL", frontend_url),
+        ("API_BASE_URL", api_base_url),
+        *(("CORS_ORIGINS", origin) for origin in cors_origins),
+    ):
+        if urlsplit(url).scheme.lower() != "https":
+            return f"{name} must use https in production ({url!r})."
+    api_host = (urlsplit(api_base_url).hostname or "").lower()
+    if api_host not in {host.lower() for host in allowed_hosts}:
+        return f"ALLOWED_HOSTS must include the API's host {api_host!r} (from API_BASE_URL)."
+    if _origin(frontend_url) == _origin(api_base_url):
+        return None  # one domain: no cross-origin requests at all
+    if _origin(frontend_url) not in {_origin(origin) for origin in cors_origins}:
+        return (
+            f"The site ({_origin(frontend_url)}) and API ({_origin(api_base_url)}) are on different hosts, "
+            "so CORS_ORIGINS must include the site's origin."
+        )
+    site = (urlsplit(frontend_url).hostname or "").lower().removeprefix("www.")
+    if api_host != site and not api_host.endswith(f".{site}"):
+        return (
+            f"The API host {api_host!r} must be {site!r} or a subdomain of it (e.g. api.{site}); otherwise browsers "
+            "treat it as another site and won't send the session cookie."
+        )
+    return None
+
+
 CommaList = Annotated[list[str], NoDecode]
 """A list read from a comma-separated env var (``A,B,C``) instead of JSON."""
 
@@ -192,6 +236,11 @@ class Settings(BaseSettings):
             host = (urlsplit(getattr(self, name)).hostname or "").lower()
             if name not in self.model_fields_set or not host or host in _LOCAL_HOSTS:
                 raise ValueError(f"Production needs an explicit, non-local {name.upper()}.")
+        problem = frontend_api_layout_problem(
+            self.frontend_url, self.api_base_url, self.cors_origins, self.allowed_hosts
+        )
+        if problem:
+            raise ValueError(problem)
         if self.db_ssl_mode is not DbSslMode.VERIFY_FULL:
             raise ValueError("Production requires DB_SSL_MODE=verify-full.")
         local_only = set(self.allowed_hosts) <= _LOCAL_HOSTS

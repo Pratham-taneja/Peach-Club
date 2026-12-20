@@ -6,10 +6,23 @@ skipping one breaks login or leaks data. Everything else is strongly recommended
 Background and reasoning: [`PLAN.md`](PLAN.md) sections 3–5. The AWS shape in PLAN section 3 is one way to meet
 all of this.
 
-## 1. One origin for pages and API — MUST
+## 1. Where the pages and the API live — MUST
 
-Serve the pages and the API from the **same domain** (e.g. `peach.club/creator-login` and `peach.club/api/...`).
-Session and OAuth cookies are first-party and `SameSite=Lax`; a separate API domain breaks login.
+Session and OAuth cookies are host-only and `SameSite=Lax`, so browsers only send them when the page and the API
+are the **same site**. Two layouts meet that; the app refuses to start in production with any other
+(`frontend_api_layout_problem` in `app/core/config.py`).
+
+| Layout | Pages | API | Settings |
+|---|---|---|---|
+| **Split (chosen, 2026-12-20)** | `https://peachclub.live` (Hostinger web hosting, `frontend/.htaccess`) | `https://api.peachclub.live` (AWS) | `FRONTEND_URL=https://peachclub.live`, `API_BASE_URL=https://api.peachclub.live`, `CORS_ORIGINS=https://peachclub.live`, `ALLOWED_HOSTS=api.peachclub.live` |
+| One domain | `https://peachclub.live` | `https://peachclub.live/api/...` (e.g. CloudFront routing `/api/*` to the API) | `FRONTEND_URL` = `API_BASE_URL`, `CORS_ORIGINS` empty |
+
+Split layout rules:
+- The API host must be the site's domain or a subdomain of it (`api.peachclub.live`, not `peachclub-api.com`).
+- `CORS_ORIGINS` lists only the site's origin. Other subdomains (a future `blog.peachclub.live`) get no CORS access
+  and fail the CSRF origin check, even though browsers treat them as the same site.
+- The page's API address is fixed in `frontend/app.js` (`getApiBase`), never taken from the URL (plan G5).
+- OAuth redirect URIs use the API host: `https://api.peachclub.live/api/v1/auth/{instagram,youtube}/callback`.
 
 ## 2. CDN / proxy rules — MUST
 
@@ -31,13 +44,17 @@ while the instances still look healthy, so test it through the real CDN (section
 
 ## 3. Dashboard deep links — MUST
 
+Split layout: `frontend/.htaccess` already returns `index.html` for unknown paths without serving `/assets/*`,
+`/api/*` or `/.well-known/*` that way. When the M8 dashboard ships under `/creator/`, point `/creator/...` at
+`/creator/index.html` there.
+
 After login, the browser lands directly on `/creator/onboarding` or `/creator/dashboard`. Any `/creator/...` path
 **without a file extension** must return `/creator/index.html` (status 200). `/api/*` and assets must never be
 rewritten.
 
 ## 4. Edge rate limiting — MUST
 
-A per-IP rate limit at the edge that does **not** depend on our Redis (e.g. AWS WAF, Cloudflare rate limiting):
+A per-IP rate limit at the edge that does **not** depend on our Redis (e.g. AWS WAF, Cloudflare rate limiting). In the split layout this sits in front of `api.peachclub.live` (e.g. AWS WAF on its load balancer):
 
 | Path | Limit per IP |
 |---|---|

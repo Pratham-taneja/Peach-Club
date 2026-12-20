@@ -35,7 +35,7 @@ These must be settled before building, because the spec says "stop and ask" on c
 | G2 | **Eligibility gates**: IG must be Professional *and* ≥1,000 followers; YT must have ≥2,000 **public** subscribers. Error codes `ig_not_professional`, `below_ig_threshold`, `below_yt_threshold`, `yt_subscribers_hidden`. | No thresholds. One code `not_professional_account`. | **Decision D1.** Recommend: keep the gates (they are on the live page as a promise), make thresholds config values, add the four codes to the `ErrorCode` enum, and drop `not_professional_account` in favour of `ig_not_professional`. |
 | G3 | Error redirect to `/creator-login/?error=` (trailing slash) | `/creator-login?error=` | Use one canonical path; serve the page at `/creator-login` and 301 the slash variant. |
 | G4 | Frontend hard-codes 8 reserved handles | Spec has 21 | Frontend keeps the regex for instant feedback, but trusts the server's `reason` (`reserved`/`taken`/`invalid`) for everything else. Remove the frontend reserved list. |
-| G5 | `getApiBase()` accepts `?api=https://anything` and then sends the browser to `<that origin>/…/start` | n/a | **Removed now (M0), not deferred.** It let a crafted link send creators to an attacker's "Sign up with Instagram" page from our domain. The API base is a fixed same-origin path; dev uses a proxy. |
+| G5 | `getApiBase()` accepts `?api=https://anything` and then sends the browser to `<that origin>/…/start` | n/a | **Removed now (M0), not deferred.** It let a crafted link send creators to an attacker's "Sign up with Instagram" page from our domain. The API base is fixed per site, never read from the URL: `https://api.peachclub.live` on peachclub.live (split layout, 2026-12-20), a same-origin path elsewhere; dev uses a proxy. |
 | G6 | Spec section 15 assumes a React/Vite app with a generated OpenAPI client | Frontend is vanilla JS | **Decision D2.** Recommend: keep the login page vanilla (it is small and fast), build the **dashboard/onboarding** in React + Vite + generated client. |
 | G7 | Signup mode where the social account already exists: prototype treats it as login and silently drops the chosen handle | Same in spec 7.4 | Keep "treat as login", but redirect to `/creator/dashboard?notice=already_member` so the UI can say "You already have @x". |
 | G8 | Thresholds checked on `signup` and `connect`, not on `login` | n/a | Keep: an existing member who drops below 1,000 still logs in. Re-evaluate eligibility in the sync job and flag, never lock out. |
@@ -206,7 +206,7 @@ The owner takes **hosting (D4)** and delegated the rest to the recommendations b
 | D1 | Keep the eligibility gates (IG Professional + 1,000 followers, YT 2,000 public subscribers) as config values. | Decided |
 | D2 | Login page stays vanilla HTML/JS; onboarding + dashboard in React + Vite + generated OpenAPI client. | Decided |
 | D3 | The app supports a connection pooler such as RDS Proxy (`DB_STATEMENT_CACHE_SIZE=0` setting). Whether to run one is part of hosting. | Decided (app side) |
-| D4 | Compute platform, CDN, WAF, networking. | **Owner.** Must meet [`hosting-requirements.md`](hosting-requirements.md). |
+| D4 | Compute platform, CDN, WAF, networking. | **Owner.** Must meet [`hosting-requirements.md`](hosting-requirements.md). **Chosen 2026-12-20:** split layout, site on Hostinger web hosting at `peachclub.live`, API on AWS at `api.peachclub.live` (section 11, "Split hosting layout"). |
 | D5 | Two-layer abuse control: an edge rate limit that doesn't depend on Redis (owner's hosting) + Redis app limits with in-process fallback (backend). | Decided |
 | D6 | Infrastructure as code: tool and timing follow the owner's hosting choice. The backend ships a host-agnostic smoke test (`scripts/smoke_test.py`) the owner can run against any staging URL. | Owner |
 | D7 | Dev-only dependencies `locust`, `uvicorn[standard]` (uvloop + httptools), `playwright`. | Approved |
@@ -314,3 +314,20 @@ returned 503 in 0.03 s and recovered by itself. **Run a Codex review of M2 + M3 
 return 503 twice in about 70 full runs on a laptop that had just woken from idle (both runs were slow), then passed
 55 runs in a row. Most likely a readiness check hit its 2 s timeout on a cold connection. The assertion now prints
 which check failed; if it recurs, look there first.
+
+### Split hosting layout (2026-12-20, owner decision D4; Codex still paused)
+
+The owner hosts the site on Hostinger web hosting (`peachclub.live`, already paid for) and the API on AWS at
+`api.peachclub.live`. Hostinger's shared hosting can't run the API (no long-running Python process, no Postgres,
+no Redis, no Docker). This replaces the "one origin" requirement; the one-domain layout stays supported.
+
+| # | Change | Why |
+|---|---|---|
+| S1 | Production validates the site/API layout: https everywhere, API host in `ALLOWED_HOSTS`, site origin in `CORS_ORIGINS`, API host equal to or a subdomain of the site's domain. | A wrong combination fails only in browsers (blocked requests, cookies not sent), which is hard to diagnose after a deploy. |
+| S2 | CORS exposes `Retry-After`. | Cross-origin pages can't read it otherwise, so the site couldn't back off correctly on 429/503. |
+| S3 | `frontend/app.js` uses a fixed per-host API address and sends cookies (`credentials: "include"`). | Same-site requests to `api.` carry the `SameSite=Lax` session cookie; G5 still holds (no address from the URL). |
+| S4 | `frontend/.htaccess` for Hostinger: HTTPS and `www` → apex redirects, HSTS, a strict CSP (`connect-src` only the API), no framing, no dotfiles or notes served, deep links to `index.html`, `/api/*` and missing assets 404, `no-cache` on HTML/JS/CSS. | The static host is now the site's edge; tested in Apache 2.4 and in a browser (no CSP violations). |
+| S5 | Other subdomains of peachclub.live get no CORS access and fail CSRF. | Same site is not same trust: a compromised `blog.` must not act for a creator. Tested. |
+
+Still to do for this layout: the AWS side (account, API on `api.peachclub.live`, WAF), DNS records at Hostinger,
+the Google and Meta redirect URIs on `api.peachclub.live`, and pointing `/creator/...` at the dashboard in M8.

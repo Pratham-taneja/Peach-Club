@@ -196,7 +196,7 @@ def test_cors_allows_listed_origin_only(client: TestClient) -> None:
 
 @pytest.mark.usefixtures("production_app_without_aws")
 def test_docs_and_openapi_hidden_in_production() -> None:
-    with TestClient(create_app(production_settings(allowed_hosts="testserver"))) as client:
+    with TestClient(create_app(production_settings(allowed_hosts="peach.club,testserver"))) as client:
         assert client.get("/api/v1/docs").status_code == 404
         assert client.get("/api/v1/openapi.json").status_code == 404
 

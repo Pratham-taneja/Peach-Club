@@ -119,14 +119,14 @@ def _add_middleware(app: FastAPI, settings: Settings, security_headers: Security
     - UnhandledError is innermost, so a 500 still gets CORS headers and the request id.
     """
     app.add_middleware(UnhandledErrorMiddleware)
-    if settings.cors_origins:  # production is same-origin (plan section 3) and needs no CORS at all
+    if settings.cors_origins:  # only when the site and API are on different hosts (hosting-requirements.md)
         app.add_middleware(
             CORSMiddleware,
             allow_origins=settings.cors_origins,
             allow_credentials=True,
             allow_methods=["GET", "POST", "PATCH", "DELETE"],
             allow_headers=["Content-Type", "Authorization", "X-PeachClub-Client"],
-            expose_headers=["X-Request-ID"],
+            expose_headers=["X-Request-ID", "Retry-After"],  # the site reads Retry-After on 429/503
             max_age=600,
         )
     app.add_middleware(HostCheckMiddleware, allowed_hosts=settings.allowed_hosts)

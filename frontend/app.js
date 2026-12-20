@@ -96,15 +96,24 @@
   var handleCheckTimer = null;
   var handleCheckSeq = 0;
 
-  // The API is always same-origin. Never read the API origin from the URL: a crafted
-  // ?api= link could otherwise send creators to an attacker's OAuth flow from our page.
-  // In local dev, proxy /api to the backend instead (see docs/PLAN.md, G5).
+  // The API address is fixed per site and never read from the page URL: a crafted ?api= link
+  // could otherwise send creators to an attacker's OAuth flow from our page (docs/PLAN.md, G5).
+  // On peachclub.live the API is on api.peachclub.live (docs/hosting-requirements.md, split
+  // layout). Anywhere else (local dev) it is same-origin, with /api proxied to the backend.
+  // The /api/connect paths belong to the legacy backend; M5 rewires them to /api/v1.
   function getApiBase() {
-    return "/api/connect";
+    // Inside the function: getApiBase() runs before code further down this file.
+    var apiOrigins = {
+      "peachclub.live": "https://api.peachclub.live",
+      "www.peachclub.live": "https://api.peachclub.live"
+    };
+    var host = window.location.hostname;
+    var origin = Object.prototype.hasOwnProperty.call(apiOrigins, host) ? apiOrigins[host] : "";
+    return origin + "/api/connect";
   }
 
   function loadBackendStatus() {
-    fetch(apiBase + "/status", { credentials: "same-origin" })
+    fetch(apiBase + "/status", { credentials: "include" })
       .then(function (res) {
         if (!res.ok) throw new Error("status_unavailable");
         return res.json();
@@ -168,7 +177,7 @@
     var seq = ++handleCheckSeq;
     handleCheckTimer = setTimeout(function () {
       fetch(apiBase + "/handles/" + encodeURIComponent(clean) + "/available", {
-        credentials: "same-origin"
+        credentials: "include"
       })
         .then(function (res) {
           if (!res.ok) throw new Error("check_failed");
