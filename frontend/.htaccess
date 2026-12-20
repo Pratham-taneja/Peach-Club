@@ -2,7 +2,7 @@
 # The API is on api.peachclub.live (split layout, docs/hosting-requirements.md). Upload this file with the site.
 
 Options -Indexes
-DirectoryIndex index.html
+DirectoryIndex landing_page.html
 
 RewriteEngine On
 
@@ -21,7 +21,7 @@ RewriteRule \.(md|map)$ - [F,L]
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_URI} !^/(assets|api|\.well-known)/
-RewriteRule ^ /index.html [L]
+RewriteRule ^ /landing_page.html [L]
 
 <IfModule mod_headers.c>
   Header always set Strict-Transport-Security "max-age=31536000"
