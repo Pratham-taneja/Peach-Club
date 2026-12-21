@@ -331,3 +331,27 @@ no Redis, no Docker). This replaces the "one origin" requirement; the one-domain
 
 Still to do for this layout: the AWS side (account, API on `api.peachclub.live`, WAF), DNS records at Hostinger,
 the Google and Meta redirect URIs on `api.peachclub.live`, and pointing `/creator/...` at the dashboard in M8.
+
+### Public site for Google and Meta review (2026-12-20)
+
+Google's OAuth verification and Meta's app settings need a live homepage with a privacy policy and terms on the
+app's own domain. The static site goes live on Hostinger before the API. Homepage: the owner's landing page
+(`landing_page.html`, set as `DirectoryIndex`), with Privacy, Terms and Delete-your-data links at the very end.
+Creator sign-in moved to `/login/` (with a "sign-in opens soon" message while the API isn't reachable).
+`privacy.html` and `terms.html` are written by the owner, plus the YouTube API Services statement and links;
+`data-deletion.html`; `creators.html`. Contact `peachclub.in@gmail.com`, operator "peach club." until there is a
+legal entity. `.htaccess` also serves `/privacy`, `/terms`, `/data-deletion`, `/creators`, and redirects unknown
+addresses to `/`. Enquiries (Book a Demo, the Join popup's brand option, "Let's talk") go to a Google Form owned by
+`peachclub.in@gmail.com`, named in the privacy policy (sections 1 and 4). FormSubmit was removed 2026-12-21, so the
+site sends no visitor data to any third party itself.
+
+| # | Commitment in the published pages | Where it must be built |
+|---|---|---|
+| P1 | When a creator disconnects an account or revokes our access at Google or Instagram, its tokens are deleted at once and the data collected from it **within 7 days** (YouTube API policy; stated on `data-deletion.html` and `privacy.html` section 5). This **overrides spec section 6** ("disconnect keeps history"). | M6: disconnect, Meta deauthorize webhook, and a worker step that purges revoked accounts after 7 days. YouTube revocations are detected on the next token refresh (`invalid_grant`). |
+| P2 | Account deletion on request within 30 days. | M6/M7: an operator script until a self-service endpoint exists. |
+| P3 | Data stored in India (AWS Mumbai). | Owner's AWS setup (ap-south-1). |
+| P4 | Only essential cookies; no analytics or advertising. | Adding analytics later means updating the policy first. |
+| P5 | Meta deauthorization webhook and Meta data-deletion flow with confirmation code and status URL (`privacy.html` section 5 says it is being built and offers email meanwhile; update it when M6 ships). | M6. Sign-in must not open before they exist. |
+
+The pages are drafts written from what the code does; they are not legal advice. Have them reviewed before
+public launch.

@@ -1,0 +1,5 @@
+# peach club. — https://peachclub.live
+User-agent: *
+Allow: /
+
+Sitemap: https://peachclub.live/sitemap.xml

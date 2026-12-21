@@ -2,7 +2,8 @@
 # The API is on api.peachclub.live (split layout, docs/hosting-requirements.md). Upload this file with the site.
 
 Options -Indexes
-DirectoryIndex index.html
+# The home page is landing_page.html; folders such as /login/ use their index.html.
+DirectoryIndex landing_page.html index.html
 
 RewriteEngine On
 
@@ -16,12 +17,18 @@ RewriteCond %{REQUEST_URI} !^/\.well-known/
 RewriteRule (^|/)\. - [F,L]
 RewriteRule \.(md|map)$ - [F,L]
 
-# Links such as /creator/onboarding get the app instead of a 404 (plan R4). Missing assets still 404, and so does
-# /api/...: the API is on api.peachclub.live, so an /api call here is a bug that should fail visibly.
+# Clean addresses: /privacy, /terms, /data-deletion and /creators serve the matching .html page. The creator
+# sign-in page is the /login/ folder.
+RewriteCond %{DOCUMENT_ROOT}/$1.html -f
+RewriteRule ^([a-z-]+)$ /$1.html [L]
+
+# Any other unknown address goes to the home page. A redirect, not a rewrite: the landing page uses relative
+# paths, which would break if it were served at a deeper address. Missing files under /assets and /login, and
+# any /api/... (the API is on api.peachclub.live, so an /api call here is a bug), still 404.
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
-RewriteCond %{REQUEST_URI} !^/(assets|api|\.well-known)/
-RewriteRule ^ /index.html [L]
+RewriteCond %{REQUEST_URI} !^/(assets|api|login|\.well-known)/
+RewriteRule ^ / [R=302,L]
 
 <IfModule mod_headers.c>
   Header always set Strict-Transport-Security "max-age=31536000"
@@ -32,14 +39,14 @@ RewriteRule ^ /index.html [L]
   Header always set Cross-Origin-Opener-Policy "same-origin"
   # Everything the page uses is self-hosted; it may only talk to its own API. If you add a third-party script,
   # font or image host, add it here or the browser will block it.
-  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.peachclub.live; form-action 'self' https://api.peachclub.live; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; upgrade-insecure-requests"
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.peachclub.live; form-action 'self' https://api.peachclub.live; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; upgrade-insecure-requests"
 
   # app.js and styles.css keep the same names between releases: browsers re-check them on every visit (cheap,
   # with ETags) so a deploy shows up at once. Images and fonts rarely change.
   <FilesMatch "\.(html|js|css)$">
     Header set Cache-Control "no-cache"
   </FilesMatch>
-  <FilesMatch "\.(webp|png|jpg|jpeg|svg|ico|woff2)$">
+  <FilesMatch "\.(webp|png|jpg|jpeg|svg|ico|woff2|mp4)$">
     Header set Cache-Control "public, max-age=604800"
   </FilesMatch>
 </IfModule>

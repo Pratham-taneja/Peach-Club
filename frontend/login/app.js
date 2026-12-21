@@ -145,7 +145,7 @@
   function getHandleState(slug) {
     var clean = slug.replace(/-+$/, "");
     if (!clean) {
-      return { valid: false, reason: "Enter a handle to claim your link.", pill: "peach.club/@you", cls: "" };
+      return { valid: false, reason: "Enter a handle to claim your link.", pill: "peachclub.live/@you", cls: "" };
     }
     if (clean.length < 3 || !HANDLE_RE.test(clean)) {
       return { valid: false, reason: "Handle must be 3–30 chars (letters, numbers, hyphens).", pill: "Min 3 chars", cls: "is-taken" };
@@ -254,7 +254,7 @@
       previewAvatar.hidden = false;
       previewMonogram.hidden = true;
       previewName.textContent = "Ananya Verma";
-      previewHandle.textContent = "peach.club/@ananya-glowlab · Mumbai";
+      previewHandle.textContent = "peachclub.live/@ananya-glowlab · Mumbai";
       renderPreviewTags(["Skincare", "Lifestyle"]);
       previewIgVal.textContent = "148.2K";
       previewIgSub.textContent = "4.8% ER · 64.2K views";
@@ -272,7 +272,7 @@
     previewMonogram.hidden = false;
     previewMonogram.textContent = slug ? slug.charAt(0).toUpperCase() : "P";
     previewName.textContent = slug ? "@" + slug : "Your Creator Kit";
-    previewHandle.textContent = "peach.club/@" + (slug || "your-handle") + " · India";
+    previewHandle.textContent = "peachclub.live/@" + (slug || "your-handle") + " · India";
     renderPreviewTags(niches.length ? niches : ["Pick up to 3 lanes"]);
     previewIgVal.textContent = "148.2K";
     previewIgSub.textContent = "4.8% ER · 64.2K views";
@@ -295,7 +295,7 @@
     if (isSignup) {
       eyebrowText.textContent = "Join the scene";
       authTitle.innerHTML = "Claim your <span>spot.</span>";
-      authLede.textContent = "Reserve your peach.club link, pick your lanes, and connect Instagram or YouTube to verify your audience.";
+      authLede.textContent = "Reserve your peachclub.live link, pick your lanes, and connect Instagram or YouTube to verify your audience.";
       igLabel.textContent = "Sign up with Instagram";
       ytLabel.textContent = "Sign up with YouTube";
       switchPrompt.textContent = "Already in the club?";
@@ -386,21 +386,24 @@
         return;
       }
 
+      // Developer hints only on a local machine; creators on the live site get a plain message.
+      var isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
+
       if (backendStatus && !backendStatus[provider]) {
-        var missingHint =
-          provider === "instagram"
-            ? "IG_APP_ID, IG_APP_SECRET, and IG_REDIRECT_URI"
-            : "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI";
         showStatus(
-          providerName + " OAuth isn't configured in peachclub-social-connect/.env yet (" + missingHint + ").",
+          isLocal
+            ? providerName + " isn't configured in the backend's .env yet."
+            : "Signing in with " + providerName + " is paused for a moment. Please try again later.",
           "error"
         );
         return;
       }
 
       showStatus(
-        "Connect backend not running on this origin. Start peachclub-social-connect (port 3000) and open http://localhost:3000/creator-login/ to run live " + providerName + " OAuth.",
-        "error"
+        isLocal
+          ? "The backend isn't reachable. Start it and proxy /api to it to try " + providerName + " sign-in."
+          : "Creator sign-in opens soon. We're finishing the last checks with " + providerName + ".",
+        isLocal ? "error" : "info"
       );
     });
   });
