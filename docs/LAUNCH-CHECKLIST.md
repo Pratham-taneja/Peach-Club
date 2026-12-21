@@ -25,25 +25,25 @@ The slowest part is the Google and Meta reviews. Get the site live this week so 
 - [x] Add a `<meta name="description">` and share-preview tags (Open Graph) to `landing_page.html` and `creators.html`. Today a WhatsApp or LinkedIn share shows no preview.
 - [x] Add `robots.txt` and `sitemap.xml` so Google indexes the right pages.
 - [x] Also: share image `assets/og-share.jpg` (1200×630), clearer homepage title, and the creators page's leftover "Back to v4" button now reads "Back to home" (done 2026-12-21).
-- [ ] Commit the frontend as one clean commit (only when you say so).
+- [x] Commit the frontend as one clean commit (`5c5038e`, 2026-12-21; not pushed yet).
 
 ### 0.2 Your decisions before publishing (You)
-- [ ] **Permission for the creator photos and the 9 Instagram reels.** Get a written OK (a WhatsApp message is enough) from each creator, or swap in content you own. Publishing someone's reel without permission can get the site reported.
+- [x] **Permission for the creator photos and the 9 Instagram reels:** the owner confirmed all are verified and accepted by the people in them (2026-12-21).
 - [ ] **The GitHub repo is public.** It holds those creator files and the full backend. Consider making it private (GitHub → Settings → Danger zone → Change visibility).
 - [ ] Optional but recommended: an email at your own domain (e.g. `hello@peachclub.live`, often included with Hostinger). Google and Meta reviewers trust it more than a Gmail address.
 
 ### 0.3 Publish on Hostinger (You, or Claude with your OK)
-- [ ] hPanel → Domains: `peachclub.live` points at this hosting plan (A record for `@` and `www`).
-- [ ] hPanel → Security → SSL: install the free SSL certificate and wait until it shows Active.
-- [ ] Upload the **contents** of `frontend/` into `public_html/` (including `.htaccess`).
+- [x] Website created on the hosting plan (Mumbai data centre); `peachclub.live` and `www` point at it (2026-12-21).
+- [x] HTTPS certificate active; `http://` and `www.` redirect to `https://peachclub.live`.
+- [x] Published commit `5c5038e` (`frontend/` without `login/WHAT-IS-LEFT.md`) into `public_html/` on 2026-12-21. Target recorded in `.hostinger/site.json`.
 - [x] **Google Form:** "Peach Club. - Let's talk" (owned by `peachclub.in@gmail.com`) is linked from Book a Demo, the Join popup's brand option and the "Let's talk" button (2026-12-21). Turn on email alerts in its Responses tab.
 - [ ] Send yourself one test response through the live site and check it reaches the Sheet and your email.
 
 ### 0.4 Check the live site (Claude)
-- [ ] Every page and link returns 200: `/`, `/privacy`, `/terms`, `/data-deletion`, `/creators`, `/login/`.
-- [ ] `http://` and `www.` redirect to `https://peachclub.live`.
+- [x] Every page and link returns 200 (6 pages, 91 internal links and files checked live).
+- [x] `http://` and `www.` redirect to `https://peachclub.live`; security headers (CSP, HSTS, no framing) served live.
 - [ ] Security headers grade (securityheaders.com) and speed (PageSpeed Insights, mobile).
-- [ ] Phone check: the Join popup, Book a Demo and the contact form.
+- [x] Phone check (375 px): header buttons fit, the Join popup opens and stacks.
 
 ---
 
