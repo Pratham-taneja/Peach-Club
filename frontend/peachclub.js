@@ -617,7 +617,6 @@
       var activeIdx = 0;
       var lastDelta = new Array(N);
       var autoTimer = null;
-      var isPaused = false;
       var isInView = false;
 
       function signedDelta(idx, active) {
@@ -726,7 +725,7 @@
           var vid = el.querySelector('video');
           if (vid) {
             if (d === 0 || d === -1) vid.preload = 'auto';
-            if (isActive && !reduceMQ.matches && !isPaused && isInView) {
+            if (isActive && !reduceMQ.matches && isInView) {
               vid.currentTime = 0;
               if (vid.readyState >= 2) vid.classList.add('is-ready');
               var p = vid.play();
@@ -770,31 +769,13 @@
       }
       function startAuto() {
         stopAuto();
-        if (reduceMQ.matches || isPaused || !isInView) return;
+        if (reduceMQ.matches || !isInView) return;
         autoTimer = setInterval(nextFromLeft, PLAY_MS);
       }
       function restartAuto() { stopAuto(); startAuto(); }
 
       prevBtn.addEventListener('click', function () { stepBackward(); restartAuto(); });
       nextBtn.addEventListener('click', function () { nextFromLeft(); restartAuto(); });
-
-      stageW.addEventListener('mouseenter', function () {
-        isPaused = true;
-        stageW.classList.add('is-paused');
-        var v = reelEls[activeIdx].querySelector('video');
-        if (v) v.pause();
-        stopAuto();
-      });
-      stageW.addEventListener('mouseleave', function () {
-        isPaused = false;
-        stageW.classList.remove('is-paused');
-        var v = reelEls[activeIdx].querySelector('video');
-        if (v && !reduceMQ.matches && isInView) {
-          var p = v.play();
-          if (p && p.catch) p.catch(function () {});
-        }
-        startAuto();
-      });
 
       window.addEventListener('resize', function () { layoutReels(true); }, { passive: true });
       document.addEventListener('visibilitychange', function () {
@@ -807,7 +788,7 @@
           isInView = entries[0].isIntersecting;
           var activeVid = reelEls[activeIdx].querySelector('video');
           if (isInView) {
-            if (activeVid && !reduceMQ.matches && !isPaused) {
+            if (activeVid && !reduceMQ.matches) {
               if (activeVid.readyState >= 2) activeVid.classList.add('is-ready');
               var pr = activeVid.play();
               if (pr && pr.catch) pr.catch(function () {});

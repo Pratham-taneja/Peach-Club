@@ -1183,7 +1183,6 @@ html, body {
   transform: scaleX(0);
 }
 .pw-reel.is-playing .pw-progress-fill { animation: pwReelTimer var(--pw-dur, 4800ms) linear 1 forwards; }
-.pw-stage.is-paused .pw-reel.is-playing .pw-progress-fill { animation-play-state: paused; }
 @keyframes pwReelTimer {
   from { transform: scaleX(0); }
   to   { transform: scaleX(1); }
