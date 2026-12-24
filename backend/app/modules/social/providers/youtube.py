@@ -105,6 +105,7 @@ class YouTubeProvider:
         "https://www.googleapis.com/auth/youtube.readonly",
         "https://www.googleapis.com/auth/yt-analytics.readonly",
     )
+    issues_refresh_tokens = True
 
     def __init__(
         self,
@@ -123,25 +124,29 @@ class YouTubeProvider:
 
     # --- OAuth --------------------------------------------------------------------------------------------------
 
-    def authorize_url(self, state: str) -> str:
+    def authorize_url(self, state: str, *, challenge: str | None = None, consent: bool = True) -> str:
         query = {
             "client_id": self._client_id,
             "redirect_uri": self._redirect_uri,
             "response_type": "code",
             "scope": " ".join(self.required_scopes),
-            "access_type": "offline",  # with prompt=consent: always get a refresh token
-            "prompt": "consent",
+            "access_type": "offline",
+            # Google sends a refresh token only after its permissions page, so new accounts must see it.
+            # Always choosing the account avoids logging in with the wrong one.
+            "prompt": "select_account consent" if consent else "select_account",
             "include_granted_scopes": "true",
             "state": state,
         }
+        if challenge is not None:
+            query |= {"code_challenge": challenge, "code_challenge_method": "S256"}
         return f"{AUTHORIZE_URL}?{urlencode(query)}"
 
-    async def exchange_code(self, code: str) -> TokenSet:
+    async def exchange_code(self, code: str, *, verifier: str | None = None) -> TokenSet:
+        """Without a refresh token if the creator skipped the permissions page (``consent=False``)."""
         form = {"grant_type": "authorization_code", "code": code, "redirect_uri": self._redirect_uri}
-        tokens = await self._token_request(form, retry=False)  # a code works only once
-        if tokens.refresh_token is None:
-            raise ProviderError(self.platform, ErrorKind.BAD_RESPONSE, reason="missing_refresh_token")
-        return tokens
+        if verifier is not None:
+            form["code_verifier"] = verifier
+        return await self._token_request(form, retry=False)  # a code works only once
 
     def needs_refresh(self, token_set: TokenSet) -> bool:
         return token_set.expires_at is None or token_set.expires_at - self._now() < REFRESH_BEFORE

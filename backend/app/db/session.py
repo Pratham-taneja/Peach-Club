@@ -97,6 +97,7 @@ class Database:
             pool_timeout=settings.db_pool_timeout_seconds,
             pool_recycle=POOL_RECYCLE_SECONDS,
             pool_pre_ping=True,
+            hide_parameters=True,  # else errors quote the values: handles, usernames, encrypted tokens
         )
         self.sessionmaker = async_sessionmaker(self.engine, expire_on_commit=False)
 

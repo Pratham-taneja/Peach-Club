@@ -93,6 +93,7 @@ def test_authorize_url(provider: InstagramProvider) -> None:
         "redirect_uri": "https://api.example/callback",
         "response_type": "code",
         "prompt": "login",
+        "override_default_response_type": "true",
         "state": "s&t",
     }
 
@@ -148,6 +149,7 @@ def refused(code: int, message: str, **extra: Any) -> httpx.Response:
         (refused(101, "Error validating application", error_subcode=5), ErrorKind.MISCONFIGURED),
         (httpx.Response(500, json={"error": {"code": 101}}), ErrorKind.UNAVAILABLE),  # Meta's trouble, not ours
         (refused(1, "Error validating client secret."), ErrorKind.MISCONFIGURED),
+        (refused(191, "Can't load URL"), ErrorKind.MISCONFIGURED),  # a return address not registered with Meta
         (
             refused(100, "... your redirect_uri is identical to the one ...", error_subcode=36008),
             ErrorKind.MISCONFIGURED,

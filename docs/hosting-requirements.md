@@ -48,7 +48,8 @@ Split layout: `frontend/.htaccess` already returns `index.html` for unknown path
 `/api/*` or `/.well-known/*` that way. When the M8 dashboard ships under `/creator/`, point `/creator/...` at
 `/creator/index.html` there.
 
-After login, the browser lands directly on `/creator/onboarding` or `/creator/dashboard`. Any `/creator/...` path
+Until M8, the browser lands on `/welcome/` after logging in (a plain folder with an `index.html`, no rewrite needed).
+From M8 it lands on `/creator/onboarding` or `/creator/dashboard`. Any `/creator/...` path
 **without a file extension** must return `/creator/index.html` (status 200). `/api/*` and assets must never be
 rewritten.
 
@@ -95,11 +96,12 @@ never take traffic on an old schema. To roll back, deploy the previous image; ne
 
 ## 8. Checking it
 
-Once staging is up, run the backend's host-agnostic check (added in M1/M5):
+Once staging is up, run the backend's host-agnostic check (M5):
 
 ```bash
-uv run python scripts/smoke_test.py https://staging.your-domain
+uv run python scripts/smoke_test.py https://api.staging.your-domain https://staging.your-domain
 ```
 
 It verifies that a normal API request through the CDN succeeds (the `Host` contract), the API is never cached,
-cookies survive the OAuth start → callback round trip, deep links resolve, and security headers are present.
+cookies survive the OAuth start → callback round trip, sign-in can't be started from another site, and security
+headers are present.

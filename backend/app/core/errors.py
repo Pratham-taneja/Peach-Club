@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 from sqlalchemy import exc as sa_exc
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -53,7 +54,15 @@ class ErrorCode(StrEnum):
     BELOW_IG_THRESHOLD = "below_ig_threshold"
     BELOW_YT_THRESHOLD = "below_yt_threshold"
     YT_SUBSCRIBERS_HIDDEN = "yt_subscribers_hidden"
+    NO_INSTAGRAM_ACCOUNT = "no_instagram_account"  # none was shared: a personal account, or in another portfolio
+    TERMS_REQUIRED = "terms_required"
+    ACCOUNT_INACTIVE = "account_inactive"  # suspended or deleted
     LAST_ACCOUNT = "last_account"
+    # Two-factor authentication
+    INVALID_CODE = "invalid_code"
+    LOGIN_AGAIN = "login_again"  # a sensitive change needs a log-in from the last few minutes
+    TWO_FACTOR_ON = "two_factor_on"
+    TWO_FACTOR_OFF = "two_factor_off"
     CONNECT_FAILED = "connect_failed"
     PLATFORM_UNAVAILABLE = "platform_unavailable"
     SIGNUPS_PAUSED = "signups_paused"  # kill switch (F3)
@@ -93,7 +102,7 @@ class AppError(Exception):
 
 
 class DependencyUnavailableError(Exception):
-    """A dependency (the database) can't be reached right now. Becomes a 503 the client may retry (plan F5)."""
+    """A dependency (such as the database) can't be reached right now. Becomes a 503 the client may retry (plan F5)."""
 
 
 # Failures that mean "the database is briefly unavailable", not "this code is wrong": connect refused or timed out,
@@ -165,7 +174,7 @@ def register_exception_handlers(app: FastAPI, security_headers: SecurityHeaders)
             headers={"Retry-After": RETRY_AFTER_SECONDS},
         )
 
-    for error_type in DATABASE_UNAVAILABLE_ERRORS:
+    for error_type in (*DATABASE_UNAVAILABLE_ERRORS, RedisError):
         app.add_exception_handler(error_type, _dependency_unavailable)
 
     @app.exception_handler(Exception)

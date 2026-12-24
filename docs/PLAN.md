@@ -443,3 +443,7 @@ used for Unified login; that `expires_in` is missing for a "Never" token; subcod
 For M5: the "which account?" step; anyone with access to a creator's portfolio could sign in as that creator, which
 makes the optional 2FA more valuable. For M6: Meta's deletion callback names a *person*, which may not match an
 Instagram account: test it with the test app, and treat error 190 as withdrawn access as well.
+
+## M5: sign-in, creator accounts, two-factor authentication
+
+Design, review answers and what is still untested: [M5-DESIGN.md](M5-DESIGN.md).

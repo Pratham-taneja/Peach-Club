@@ -7,6 +7,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import time
 import uuid
@@ -18,7 +19,7 @@ from http import HTTPStatus
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import Request, Response
+from fastapi import Request
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
@@ -26,13 +27,15 @@ from app.core.config import Settings
 from app.core.errors import AppError, ErrorCode
 from app.core.redis import RedisCircuit
 
-OAUTH_STATE_COOKIE = "pc_oauth"
+DAY_SECONDS = 24 * 3600
 OAUTH_STATE_MAX_AGE_SECONDS = 600
-OAUTH_COOKIE_PATH = "/api/v1/auth"
 
-SESSION_COOKIE = "pc_session"
-SESSION_TTL_SECONDS = 30 * 24 * 3600
-SESSION_REFRESH_THRESHOLD_SECONDS = SESSION_TTL_SECONDS // 2
+SESSION_TTL_SECONDS = 30 * DAY_SECONDS  # without a visit
+SESSION_MAX_AGE_SECONDS = 90 * DAY_SECONDS  # in total, however often the creator visits
+# Renewed at most once a day. Not at half-life, as the spec says: Safari may cut our cookie to 7 days, and then a
+# creator who visits every week would still be logged out.
+SESSION_RENEW_AFTER_SECONDS = DAY_SECONDS
+RECENT_LOGIN_SECONDS = 15 * 60  # needed before adding a way to log in, or turning on 2FA
 
 CLIENT_HEADER_NAME = "X-PeachClub-Client"
 CLIENT_HEADER_VALUE = "web"
@@ -61,6 +64,8 @@ class OAuthStatePayload:
     creator_id: str | None = None
     # Plan section 6: in `connect` mode, bind a hash of the active session token so state can't cross sessions.
     session_hash: str | None = None
+    terms_version: str | None = None  # signup: the Terms the creator accepted
+    consent: bool = False  # whether the platform was told to show its permissions page
     exp: int = 0
 
 
@@ -143,6 +148,7 @@ def verify_oauth_state(
     lanes = raw.get("lanes")
     handle = raw.get("handle")
     creator_id = raw.get("creator_id")
+    terms_version = raw.get("terms_version")
     return OAuthStatePayload(
         state=state,
         platform=platform,
@@ -151,30 +157,19 @@ def verify_oauth_state(
         lanes=lanes if isinstance(lanes, list) and all(isinstance(x, str) for x in lanes) else None,
         creator_id=creator_id if isinstance(creator_id, str) else None,
         session_hash=session_hash if isinstance(session_hash, str) else None,
+        terms_version=terms_version if isinstance(terms_version, str) else None,
+        consent=raw.get("consent") is True,
         exp=exp,
     )
 
 
-def set_oauth_cookie(response: Response, signed_value: str, settings: Settings) -> None:
-    response.set_cookie(
-        key=OAUTH_STATE_COOKIE,
-        value=signed_value,
-        max_age=OAUTH_STATE_MAX_AGE_SECONDS,
-        path=OAUTH_COOKIE_PATH,
-        httponly=True,
-        samesite="lax",
-        secure=not settings.is_development,
-    )
+def pkce_verifier(state: str, secret_key: str) -> str:
+    """PKCE proof that the code was issued for this sign-in. Derived from the state, so it needn't be stored."""
+    return _b64url_encode(hmac.new(secret_key.encode(), f"pkce:{state}".encode(), hashlib.sha256).digest())
 
 
-def clear_oauth_cookie(response: Response, settings: Settings) -> None:
-    response.delete_cookie(
-        key=OAUTH_STATE_COOKIE,
-        path=OAUTH_COOKIE_PATH,
-        httponly=True,
-        samesite="lax",
-        secure=not settings.is_development,
-    )
+def pkce_challenge(verifier: str) -> str:
+    return _b64url_encode(hashlib.sha256(verifier.encode("ascii")).digest())
 
 
 def hash_session_token(raw_token: str) -> str:
@@ -197,6 +192,23 @@ class SessionData:
     user_agent: str | None = None
     ip: str | None = None
 
+    def age_seconds(self) -> float:
+        """Infinite if the start time can't be read, so a damaged session counts as expired."""
+        try:
+            started = datetime.fromisoformat(self.created_at)
+        except ValueError:
+            return math.inf
+        return (datetime.now(UTC) - started).total_seconds() if started.tzinfo else math.inf
+
+    @property
+    def is_recent(self) -> bool:
+        return self.age_seconds() < RECENT_LOGIN_SECONDS
+
+    def lifetime_seconds(self) -> int:
+        """How long the session may still live from now without a visit; zero or less once it is over."""
+        age = self.age_seconds()
+        return 0 if math.isinf(age) else min(SESSION_TTL_SECONDS, int(SESSION_MAX_AGE_SECONDS - age))
+
 
 # Note: this script names session keys it didn't receive in KEYS, which Redis Cluster forbids. Use a
 # non-cluster Redis (ElastiCache "cluster mode disabled", with a replica), as docs/aws-checklist.md says.
@@ -211,7 +223,7 @@ return #hashes
 
 
 class SessionStore:
-    """Server-side Redis sessions with SHA-256 token keys and 30-day sliding expiry.
+    """Server-side Redis sessions with SHA-256 token keys: 30 days after the last visit, 90 days in total.
 
     Every call goes through the shared :class:`RedisCircuit`: during an outage, lookups fail immediately with a
     ``RedisError`` (which ``current_creator`` turns into "please log in again") instead of each waiting out the
@@ -258,6 +270,7 @@ class SessionStore:
         return raw_token, data
 
     async def get(self, raw_token: str) -> tuple[SessionData, bool] | None:
+        """The session, and whether it was just renewed (then the browser's cookie must be renewed too)."""
         token_hash = hash_session_token(raw_token)
         sess_key = _session_key(token_hash)
         with self._redis_call():
@@ -281,12 +294,15 @@ class SessionStore:
             user_agent=parsed.get("user_agent") if isinstance(parsed.get("user_agent"), str) else None,
             ip=parsed.get("ip") if isinstance(parsed.get("ip"), str) else None,
         )
+        lifetime = data.lifetime_seconds()
+        if lifetime <= 0:
+            return None  # Redis removes it on its own
         refreshed = False
-        if isinstance(ttl, int) and 0 < ttl < SESSION_REFRESH_THRESHOLD_SECONDS:
+        if isinstance(ttl, int) and 0 < ttl < lifetime - SESSION_RENEW_AFTER_SECONDS:
             creator_key = _creator_sessions_key(data.creator_id)
             with self._redis_call():
                 async with self._redis.pipeline(transaction=True) as pipe:
-                    pipe.expire(sess_key, SESSION_TTL_SECONDS)
+                    pipe.expire(sess_key, lifetime)
                     pipe.expire(creator_key, SESSION_TTL_SECONDS)
                     await pipe.execute()
             refreshed = True
@@ -318,28 +334,6 @@ class SessionStore:
             return int(await self._delete_all_script(keys=[creator_key], args=["pc:sess:"]))
 
 
-def set_session_cookie(response: Response, raw_token: str, settings: Settings) -> None:
-    response.set_cookie(
-        key=SESSION_COOKIE,
-        value=raw_token,
-        max_age=SESSION_TTL_SECONDS,
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=not settings.is_development,
-    )
-
-
-def clear_session_cookie(response: Response, settings: Settings) -> None:
-    response.delete_cookie(
-        key=SESSION_COOKIE,
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=not settings.is_development,
-    )
-
-
 def allowed_request_origins(settings: Settings) -> set[str]:
     origins: set[str] = set()
     for raw in (settings.frontend_url, settings.api_base_url, *settings.cors_origins):
@@ -349,6 +343,19 @@ def allowed_request_origins(settings: Settings) -> set[str]:
         if parts.scheme and parts.netloc:
             origins.add(f"{parts.scheme.lower()}://{parts.netloc.lower()}")
     return origins
+
+
+def is_from_our_site(request: Request, settings: Settings) -> bool:
+    """Whether a click on our own pages led here. Unlike POSTs, page visits can be started by a link anywhere.
+
+    Browsers send ``Sec-Fetch-Site``, which pages can't fake. Those from before 2023 don't: then the referrer must
+    be ours. A missing referrer counts as foreign, because the other site decides whether one is sent.
+    """
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site.lower() in _ALLOWED_SEC_FETCH_SITES
+    parts = urlsplit(request.headers.get("referer", ""))
+    return f"{parts.scheme}://{parts.netloc}".lower() in allowed_request_origins(settings)
 
 
 def verify_csrf(request: Request, settings: Settings, *, auth_via_cookie: bool) -> None:

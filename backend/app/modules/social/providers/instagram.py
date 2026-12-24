@@ -91,7 +91,7 @@ def _classify_exchange(status: int, body: Mapping[str, Any]) -> tuple[ErrorKind,
     kind, reason = _classify(status, body)
     error = as_dict(body.get("error"))
     ours = (
-        as_count(error.get("code")) == 101  # wrong app id
+        as_count(error.get("code")) in {101, 191}  # wrong app id, unregistered return address
         or error.get("error_subcode") == WRONG_REDIRECT_SUBCODE
         or "client secret" in str(error.get("message"))
     )
@@ -116,6 +116,7 @@ class InstagramProvider:
     platform = Platform.INSTAGRAM
     # What the configuration in Meta's dashboard must ask for, and nothing more (privacy policy, sections 1 and 3).
     required_scopes: tuple[str, ...] = ("instagram_basic", "instagram_manage_insights")
+    issues_refresh_tokens = False
 
     def __init__(
         self,
@@ -139,18 +140,20 @@ class InstagramProvider:
 
     # --- OAuth --------------------------------------------------------------------------------------------------
 
-    def authorize_url(self, state: str) -> str:
+    def authorize_url(self, state: str, *, challenge: str | None = None, consent: bool = True) -> str:
+        # Meta documents neither PKCE for this login nor a way to skip its own pages: both options are unused.
         query = {
             "client_id": self._app_id,
             "config_id": self._config_id,
             "redirect_uri": self._redirect_uri,
             "response_type": "code",
+            "override_default_response_type": "true",  # part of the link Meta generates for our configuration
             "prompt": "login",  # else someone logged in to Facebook never sees the Instagram option
             "state": state,
         }
         return f"{self._login_url}?{urlencode(query)}"
 
-    async def exchange_code(self, code: str) -> TokenSet:
+    async def exchange_code(self, code: str, *, verifier: str | None = None) -> TokenSet:
         # Meta's examples put these in the address, where they could end up in logs. It reads the body just as well.
         form = {
             "client_id": self._app_id,

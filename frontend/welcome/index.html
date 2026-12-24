@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Your account — peach club.</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/favicon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="../login/styles.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="pc-island" aria-label="Creator portal navigation">
+    <div class="pc-island__inner">
+      <a href="../landing_page.html" class="pc-brand" aria-label="peach club. home">
+        <img src="../login/assets/peachclub-logo.webp" width="720" height="389" alt="peach club." class="pc-brand__logo">
+        <span class="pc-brand__divider" aria-hidden="true"></span>
+        <span class="pc-brand__tagline">Creator <span class="pc-brand__tag-hi">Portal</span></span>
+      </a>
+      <div class="pc-bar__actions">
+        <button type="button" class="pc-btn pc-btn--subtle pc-logout" id="log-out" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="pc-auth-shell">
+    <div class="pc-auth-card pc-welcome">
+      <div class="pc-status" id="status" role="status" aria-live="polite" hidden></div>
+      <p class="pc-auth-lede" id="loading">Opening your account...</p>
+      <button type="button" class="pc-plain-btn" id="retry" hidden>Try again</button>
+
+      <div class="pc-welcome__content" id="content" hidden>
+        <div class="pc-auth-head">
+          <h1 class="pc-auth-title" id="title"></h1>
+          <p class="pc-auth-lede">Your media kit isn't ready yet. It will open here once your stats are in.</p>
+        </div>
+
+        <section aria-labelledby="accounts-title">
+          <h2 id="accounts-title">Connected accounts</h2>
+          <ul class="pc-rows" id="accounts"></ul>
+        </section>
+
+        <section aria-labelledby="two-factor-title">
+          <h2 id="two-factor-title">Two-factor authentication</h2>
+
+          <div id="two-factor-off" class="pc-step" hidden>
+            <p>Add a second lock: after Instagram or Google, we also ask for a 6-digit code from an app on your phone.</p>
+            <button type="button" class="pc-plain-btn" id="turn-on">Turn on</button>
+          </div>
+
+          <form id="two-factor-setup" class="pc-step" hidden novalidate>
+            <ol class="pc-steps">
+              <li>
+                <p>Open an authenticator app, such as Google Authenticator or Microsoft Authenticator. Choose to add an
+                  account with a setup key.</p>
+              </li>
+              <li>
+                <p>Paste this key. The account name can be anything.</p>
+                <code class="pc-key" id="setup-key"></code>
+                <div class="pc-actions">
+                  <button type="button" class="pc-plain-btn" id="copy-key">Copy key</button>
+                  <a class="pc-plain-btn pc-phone-only" id="open-app">Open my app</a>
+                </div>
+              </li>
+              <li>
+                <label for="setup-code">Type the 6-digit code the app shows.</label>
+                <div class="pc-handle-wrap">
+                  <input id="setup-code" type="text" class="pc-handle-input pc-code-input" inputmode="numeric"
+                    autocomplete="one-time-code" maxlength="10">
+                </div>
+              </li>
+            </ol>
+            <div class="pc-actions">
+              <button type="submit" class="pc-plain-btn pc-plain-btn--main">Turn on</button>
+              <button type="button" class="pc-plain-btn" data-close>Cancel</button>
+            </div>
+          </form>
+
+          <div id="two-factor-codes" class="pc-step" hidden>
+            <p><strong>Save these recovery codes now. We can't show them again.</strong> If you lose your phone, each one
+              gets you in once.</p>
+            <ul class="pc-codes" id="codes"></ul>
+            <div class="pc-actions">
+              <button type="button" class="pc-plain-btn" id="copy-codes">Copy</button>
+              <a class="pc-plain-btn" id="download-codes" download="peachclub-recovery-codes.txt">Download</a>
+              <button type="button" class="pc-plain-btn pc-plain-btn--main" data-close>I've saved them</button>
+            </div>
+          </div>
+
+          <div id="two-factor-on" class="pc-step" hidden>
+            <p>On. We ask for a code each time you log in. You have <span id="codes-left"></span>.</p>
+            <div class="pc-actions">
+              <button type="button" class="pc-plain-btn" data-ask="recovery-codes">Get new recovery codes</button>
+              <button type="button" class="pc-plain-btn" data-ask="disable">Turn off</button>
+            </div>
+          </div>
+
+          <form id="two-factor-ask" class="pc-step" hidden novalidate>
+            <div class="pc-field">
+              <label for="ask-code" id="ask-label"></label>
+              <div class="pc-handle-wrap">
+                <input id="ask-code" type="text" class="pc-handle-input pc-code-input" autocomplete="one-time-code"
+                  autocapitalize="none" spellcheck="false" maxlength="40">
+              </div>
+            </div>
+            <div class="pc-actions">
+              <button type="submit" class="pc-plain-btn pc-plain-btn--main" id="ask-submit"></button>
+              <button type="button" class="pc-plain-btn" data-close>Cancel</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="pc-auth-footer">
+    <span>© 2026 peach club.</span>
+    <span class="pc-auth-footer-links">
+      <a href="../privacy.html">Privacy Policy</a>
+      <a href="../terms.html">Terms of Service</a>
+      <a href="../data-deletion.html">Delete your data</a>
+      <a href="mailto:peachclub.in@gmail.com">Contact</a>
+    </span>
+  </footer>
+
+  <script src="../login/api.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

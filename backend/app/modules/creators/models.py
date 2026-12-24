@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import CheckConstraint, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, CITEXT, UUID
@@ -33,3 +34,6 @@ class Creator(TimestampMixin, Base):
     email: Mapped[str | None] = mapped_column(CITEXT, unique=True)  # recovery login, later (OTP)
     phone: Mapped[str | None] = mapped_column(Text, unique=True)  # E.164
     status: Mapped[str] = mapped_column(Text, server_default="active")
+    # Accepting the Terms at sign-up includes confirming to be 18 or older.
+    terms_accepted_at: Mapped[datetime | None]
+    terms_version: Mapped[str | None] = mapped_column(Text)

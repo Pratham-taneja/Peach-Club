@@ -7,11 +7,9 @@ connected accounts and stats sync. Python 3.12, FastAPI, Postgres 16, Redis 7.
 - Plan, decisions, failsafes and review log: [`../docs/PLAN.md`](../docs/PLAN.md)
 - What hosting must provide: [`../docs/hosting-requirements.md`](../docs/hosting-requirements.md)
 
-**Status:** M1 (skeleton), M2 (database), M3 (security core) and M4 (providers) are done: config, error format,
-redacting logs, security middleware, health and readiness probes, `GET /api/v1/auth/providers`, the Postgres schema
-with migrations, least-privilege roles, database kill switches, token encryption, Redis sessions, CSRF checks, signed
-OAuth state, rate limiting, and the Instagram and YouTube connectors with stats and a circuit breaker. Nothing calls
-the connectors yet: OAuth endpoints arrive in M5, sync workers in M6.
+**Status:** M1 (skeleton), M2 (database), M3 (security core), M4 (YouTube and Instagram connectors) and M5 (sign-up,
+log-in, connecting accounts, two-factor authentication) are done. Next is M6: background sync, stats endpoints,
+disconnecting and deleting accounts.
 
 ## Run locally
 
@@ -34,7 +32,7 @@ To run the API on your machine instead, keep Postgres and Redis in Docker and po
 docker compose up -d postgres redis
 uv sync
 uv run alembic upgrade head
-uv run uvicorn --factory app.main:create_app --reload --no-proxy-headers
+uv run uvicorn --factory app.main:create_app --reload --no-proxy-headers --no-access-log
 ```
 
 - Liveness: <http://localhost:8000/api/v1/health>
@@ -55,7 +53,7 @@ at a Postgres you use for anything else (it creates roles and resets their passw
 fresh `peachclub_test` database, apply the roles script and migrations, and test against the real thing. Without
 the variable, database tests are skipped. The fixture refuses non-local hosts because it resets role passwords.
 `TEST_REDIS_URL` works the same way for Redis tests; they flush the given database number, so use one nothing else
-uses (15).
+uses (15). To run `tests/unit` and `tests/integration` side by side, give each its own number.
 
 CI (`../.github/workflows/backend.yml`) runs all of it, plus `pip-audit` and a Docker image build.
 
@@ -105,6 +103,29 @@ only call the platform and return plain data; services decide what to store.
 - **Numbers:** `app/modules/social/metrics.py`, pure functions. Unknown is `None`, never 0. Shorts are a heuristic
   (180 seconds or less), because YouTube has no official flag.
 - **Tests** use fake responses only (`tests/fixtures/`, respx); nothing calls the internet.
+
+## Sign-in (M5)
+
+Everything is explained in [`../docs/M5-DESIGN.md`](../docs/M5-DESIGN.md). In the code:
+
+- `modules/auth/router.py`: the endpoints. `/auth/{platform}/start` and `/callback` are pages: errors redirect to the site.
+- `modules/auth/oauth.py`: the flow itself. `accounts.py`: its database side. `two_factor.py`: 2FA.
+- `core/cookies.py`: names and flags of our three cookies. `core/totp.py`: the 6-digit codes.
+
+**A creator lost their phone and recovery codes.** First make sure it is really them (for example, a message from the
+connected Instagram account). Then, as `peachclub_app`:
+
+```sql
+DELETE FROM creator_two_factor WHERE creator_id = (SELECT id FROM creators WHERE handle = 'their-handle');
+```
+
+They log in with Instagram or Google as before and can turn 2FA on again.
+
+**Check a deployment** (also after changing DNS, the load balancer or the CDN):
+
+```bash
+uv run python scripts/smoke_test.py https://api.peachclub.live https://peachclub.live
+```
 
 ## Layout
 

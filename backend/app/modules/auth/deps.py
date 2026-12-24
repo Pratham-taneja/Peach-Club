@@ -12,10 +12,12 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.core.cookies import SESSION_COOKIE, read_cookie, set_cookie
 from app.core.errors import AppError, ErrorCode
 from app.core.rate_limit import get_rate_limiter
-from app.core.security import SESSION_COOKIE, SessionStore, set_session_cookie, verify_csrf
+from app.core.security import SessionStore, verify_csrf
 from app.db.session import get_session
+from app.modules.auth.context import CurrentSession
 from app.modules.creators.models import Creator
 
 log = structlog.get_logger(__name__)
@@ -30,7 +32,7 @@ def extract_session_token(request: Request) -> tuple[str, bool]:
             raise AppError(ErrorCode.NOT_AUTHENTICATED, "Please log in.", HTTPStatus.UNAUTHORIZED)
         return token.strip(), False
 
-    cookie_token = request.cookies.get(SESSION_COOKIE)
+    cookie_token = read_cookie(request, SESSION_COOKIE, request.app.state.settings)
     if cookie_token:
         return cookie_token, True
 
@@ -73,12 +75,25 @@ async def current_creator(
     if creator.status != "active":
         raise AppError(ErrorCode.FORBIDDEN, "Your account is not active.", HTTPStatus.FORBIDDEN)
 
+    # Give the connection back: the endpoint may open its own session, and a request must never hold two. (With all
+    # requests waiting for a second one, the pool would be stuck.) The creator stays readable, but is detached.
+    await db.close()
+
     if refreshed and auth_via_cookie:
-        set_session_cookie(response, raw_token, settings)  # sliding expiry: the browser keeps it 30 more days
+        set_cookie(response, SESSION_COOKIE, raw_token, settings, max_age=session_data.lifetime_seconds())
 
     request.state.session_token = raw_token
+    request.state.session_data = session_data
     request.state.auth_via_cookie = auth_via_cookie
     return creator
+
+
+async def cookie_session(request: Request) -> CurrentSession | None:
+    """The browser's session if it has a valid one, for pages that work without. Raises ``RedisError``."""
+    token = read_cookie(request, SESSION_COOKIE, request.app.state.settings)
+    sessions: SessionStore | None = request.app.state.sessions
+    loaded = await sessions.get(token) if token and sessions is not None else None
+    return CurrentSession(token, loaded[0]) if token and loaded else None
 
 
 async def limit_creator_requests(
@@ -96,3 +111,9 @@ async def limit_creator_requests(
             headers={"Retry-After": str(result.retry_after)},
         )
     return creator
+
+
+async def current_session(
+    request: Request, _creator: Annotated[Creator, Depends(limit_creator_requests)]
+) -> CurrentSession:
+    return CurrentSession(request.state.session_token, request.state.session_data)

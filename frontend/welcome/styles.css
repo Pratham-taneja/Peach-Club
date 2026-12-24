@@ -1,0 +1,58 @@
+/* Welcome page. Everything shared (colours, header, card, inputs) comes from ../login/styles.css. */
+.pc-welcome {
+  width: min(100%, 640px);
+  margin: 0 auto;
+  align-items: stretch;
+}
+.pc-welcome [hidden] { display: none; }
+.pc-welcome__content { display: flex; flex-direction: column; gap: 30px; }
+.pc-welcome .pc-auth-title { overflow-wrap: anywhere; line-height: 1.05; }
+.pc-welcome section { padding-top: 26px; border-top: 1px solid var(--pc-border); }
+.pc-welcome h2 { margin: 0 0 14px; font-size: 1.2rem; font-weight: 600; letter-spacing: -0.01em; }
+.pc-welcome p { margin: 0; line-height: 1.5; color: var(--pc-ink-soft); max-width: 60ch; }
+.pc-welcome strong { color: var(--pc-ink); }
+.pc-logout { border: 0; background: transparent; cursor: pointer; }
+
+.pc-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.pc-rows li { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 48px; }
+.pc-rows span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.pc-rows small { font-size: 0.88rem; color: var(--pc-ink-soft); }
+
+.pc-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.pc-plain-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid var(--pc-border);
+  border-radius: 999px;
+  background: var(--pc-surface);
+  color: var(--pc-ink);
+  font: 600 0.95rem var(--pc-font);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pc-plain-btn:hover { background: var(--pc-bg-center); border-color: var(--pc-accent); }
+.pc-plain-btn--main { border-color: var(--pc-accent); background: var(--pc-accent); color: #fff; }
+.pc-plain-btn--main:hover { background: var(--pc-accent-hv); }
+.pc-phone-only { display: none; }
+@media (pointer: coarse) { .pc-phone-only { display: inline-flex; } }
+
+.pc-steps { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 18px; }
+.pc-steps li::marker { font-weight: 600; color: var(--pc-accent); }
+.pc-steps li > * + * { margin-top: 10px; }
+.pc-steps label { display: block; line-height: 1.5; color: var(--pc-ink-soft); }
+.pc-key,
+.pc-codes {
+  display: block;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--pc-bg-center);
+  font-family: var(--pc-mono);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.pc-codes { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 20px; }
