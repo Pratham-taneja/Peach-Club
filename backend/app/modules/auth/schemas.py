@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.modules.social.providers.base import Platform
 
 
 class ProviderStatus(BaseModel):
@@ -13,3 +17,42 @@ class ProvidersResponse(BaseModel):
     signups_enabled: bool
     instagram: ProviderStatus
     youtube: ProviderStatus
+
+
+class PendingAccount(BaseModel):
+    id: str
+    username: str | None
+
+
+class PendingSignIn(BaseModel):
+    """What is left to do before this sign-in is finished."""
+
+    step: Literal["account", "code"] = Field(description="`account`: choose one. `code`: enter a 2FA code.")
+    platform: Platform
+    mode: Literal["signup", "login", "connect"]
+    accounts: list[PendingAccount] = Field(description="Only for step `account`.")
+
+
+class ChooseAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(max_length=100)
+
+
+class EnterCode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(max_length=60, description="Six digits from the authenticator app, or a recovery code.")
+
+
+class NextPage(BaseModel):
+    next: str = Field(description="Page of the site to open now, such as `/welcome/`.")
+
+
+class TwoFactorSetup(BaseModel):
+    secret: str = Field(description="Setup key for the authenticator app. Shown once, valid for 10 minutes.")
+    uri: str = Field(description="The same as an `otpauth://` link, which opens the app on a phone.")
+
+
+class RecoveryCodes(BaseModel):
+    recovery_codes: list[str] = Field(description="Shown once. Each works once.")

@@ -58,10 +58,24 @@ def test_authorize_url_asks_for_offline_access_and_escapes_values(provider: YouT
         "response_type": "code",
         "scope": SCOPES,
         "access_type": "offline",
-        "prompt": "consent",
+        "prompt": "select_account consent",
         "include_granted_scopes": "true",
         "state": "st&te=",
     }
+
+
+def test_a_returning_creator_skips_the_permissions_page(provider: YouTubeProvider) -> None:
+    assert parse_qs(urlsplit(provider.authorize_url("s", consent=False)).query)["prompt"] == ["select_account"]
+
+
+@respx.mock
+async def test_pkce_proof_is_sent_with_the_code(provider: YouTubeProvider) -> None:
+    query = parse_qs(urlsplit(provider.authorize_url("s", challenge="abc")).query)
+    assert (query["code_challenge"], query["code_challenge_method"]) == (["abc"], ["S256"])
+    route = respx.post(TOKEN_URL).respond(json={"access_token": "a", "expires_in": 3599})
+    tokens = await provider.exchange_code("c", verifier="proof")
+    assert parse_qs(route.calls.last.request.content.decode())["code_verifier"] == ["proof"]
+    assert tokens.refresh_token is None  # normal when the permissions page was skipped; sign-in decides
 
 
 @respx.mock
@@ -93,7 +107,6 @@ async def test_exchange_is_tried_once_because_a_code_works_once(provider: YouTub
 @pytest.mark.parametrize(
     "body",
     [
-        {"access_token": "a", "expires_in": 3599},  # no refresh token: the account would die within the hour
         {"refresh_token": "r", "expires_in": 3599},
         {"access_token": "a", "refresh_token": "r"},
         {"access_token": "a", "refresh_token": "r", "expires_in": 0},

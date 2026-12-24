@@ -328,6 +328,7 @@ input:focus-visible {
 
 /* Status / Feedback Banner */
 .pc-status {
+  scroll-margin: 100px 0 20px; /* clear of the floating header */
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid var(--pc-border);
@@ -1249,3 +1250,47 @@ input:focus-visible {
     transition: none;
   }
 }
+
+/* ------------------------------------------- SIGN-IN STEPS --------------- */
+.pc-step {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 20px;
+}
+.pc-step[hidden],
+.pc-seg[hidden] { display: none; }
+.pc-step > .pc-link-btn { align-self: flex-start; min-height: 32px; }
+.pc-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--pc-ink-soft);
+  cursor: pointer;
+}
+.pc-check input {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--pc-accent);
+}
+.pc-check a { color: var(--pc-accent); }
+.pc-choices { display: flex; flex-direction: column; gap: 10px; }
+.pc-choice {
+  min-height: 52px;
+  padding: 0 18px;
+  border: 1px solid var(--pc-border);
+  border-radius: 14px;
+  background: var(--pc-bg-center);
+  color: var(--pc-ink);
+  font: 600 1rem var(--pc-font);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.pc-choice:hover { border-color: var(--pc-accent); }
+.pc-code-input { font-size: 1.15rem; letter-spacing: 0.12em; }
+button:disabled { opacity: 0.55; cursor: default; }

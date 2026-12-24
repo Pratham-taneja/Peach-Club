@@ -165,6 +165,7 @@ class Settings(BaseSettings):
     lanes: CommaList = Field(default_factory=lambda: DEFAULT_LANES.split(","))
     min_ig_followers: int = Field(default=1000, ge=0)  # D1
     min_yt_subscribers: int = Field(default=2000, ge=0)  # D1
+    terms_version: str = "2026-12-24"  # the "Last updated" date of terms.html; stored with each sign-up
 
     # --- Kill-switch defaults (F3). M2 moves the live values to the feature_flags table. ---------------------
     flag_signups_enabled: bool = True

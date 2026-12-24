@@ -1,36 +1,11 @@
 (function () {
   "use strict";
 
+  // Everything here is checked again by the server; this only gives quicker answers.
   var MAX_NICHES = 3;
   var HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$/;
-  var RESERVED_HANDLES = {
-    admin: true,
-    api: true,
-    login: true,
-    signup: true,
-    support: true,
-    peachclub: true,
-    brands: true,
-    creator: true
-  };
-
-  var ERROR_MESSAGES = {
-    access_denied: "You canceled the OAuth sign-in request. Try again whenever you're ready.",
-    missing_permissions: "Please grant all requested read-only insights permissions so we can verify your creator stats.",
-    handle_taken: "That handle was just claimed — pick another handle to continue.",
-    invalid_handle: "Handle must be 3–30 characters using lowercase letters, numbers, and hyphens.",
-    invalid_lanes: "Pick between 1 and 3 creator lanes to continue.",
-    no_account: "No Peachclub account is linked to that profile yet — switch to Sign up to claim your handle.",
-    account_linked_elsewhere: "That social account is already linked to a different Peachclub profile.",
-    no_youtube_channel: "No YouTube channel was found on that Google account.",
-    session_expired: "Your sign-in session expired — please try connecting again.",
-    state_mismatch: "Security check failed during OAuth redirect — please try again.",
-    connect_failed: "Unable to complete social verification right now. Please try again.",
-    ig_not_professional: "Instagram requires a Professional (Creator or Business) account — personal accounts aren't eligible.",
-    below_ig_threshold: "Instagram creators need at least 1,000 followers to join Peachclub.",
-    below_yt_threshold: "YouTube creators need at least 2,000 subscribers to join Peachclub.",
-    yt_subscribers_hidden: "Please make your YouTube subscriber count public so we can verify the 2,000+ requirement."
-  };
+  var api = window.PeachApi;
+  var DRAFT_KEY = "pc-signup-draft"; // the form survives the trip to Google or Meta, for when it has to be fixed
 
   var DEAL_TOASTS = [
     {
@@ -64,6 +39,14 @@
   var nicheInputs = document.querySelectorAll('input[name="niche"]');
   var nicheCount = document.getElementById("niche-count");
 
+  var acceptTerms = document.getElementById("accept-terms");
+  var stepAccount = document.getElementById("step-account");
+  var stepCode = document.getElementById("step-code");
+  var accountChoices = document.getElementById("account-choices");
+  var codeInput = document.getElementById("login-code");
+  var codeKind = document.getElementById("code-kind");
+  var recoveryCode = false;
+
   var oauthButtons = document.querySelectorAll("[data-provider]");
   var igLabel = document.querySelector('[data-oauth-label="instagram"]');
   var ytLabel = document.querySelector('[data-oauth-label="youtube"]');
@@ -90,46 +73,15 @@
 
   var currentMode = "login";
   var dealIdx = 0;
-  var apiBase = getApiBase();
-  var backendStatus = null; // null = backend unreachable, object = { ok, instagram, youtube }
-  var handleAvailability = {}; // slug -> true | false
+  var providers = null; // null = not known, or the server can't be reached
+  var handleAnswers = {}; // handle -> null (free) | "taken" | "reserved" | "invalid"
   var handleCheckTimer = null;
-  var handleCheckSeq = 0;
 
-  // The API address is fixed per site and never read from the page URL: a crafted ?api= link
-  // could otherwise send creators to an attacker's OAuth flow from our page (docs/PLAN.md, G5).
-  // On peachclub.live the API is on api.peachclub.live (docs/hosting-requirements.md, split
-  // layout). Anywhere else (local dev) it is same-origin, with /api proxied to the backend.
-  // The /api/connect paths belong to the legacy backend; M5 rewires them to /api/v1.
-  function getApiBase() {
-    // Inside the function: getApiBase() runs before code further down this file.
-    var apiOrigins = {
-      "peachclub.live": "https://api.peachclub.live",
-      "www.peachclub.live": "https://api.peachclub.live"
-    };
-    var host = window.location.hostname;
-    var origin = Object.prototype.hasOwnProperty.call(apiOrigins, host) ? apiOrigins[host] : "";
-    return origin + "/api/connect";
-  }
-
-  function loadBackendStatus() {
-    fetch(apiBase + "/status", { credentials: "include" })
-      .then(function (res) {
-        if (!res.ok) throw new Error("status_unavailable");
-        return res.json();
-      })
-      .then(function (data) {
-        if (data && data.ok) {
-          backendStatus = {
-            ok: true,
-            instagram: Boolean(data.instagram),
-            youtube: Boolean(data.youtube)
-          };
-        }
-      })
-      .catch(function () {
-        backendStatus = null;
-      });
+  function loadProviders() {
+    return api.get("/auth/providers", 3000).then(
+      function (data) { providers = data; },
+      function () { providers = null; }
+    );
   }
 
   function sanitizeHandle(raw) {
@@ -145,55 +97,38 @@
   function getHandleState(slug) {
     var clean = slug.replace(/-+$/, "");
     if (!clean) {
-      return { valid: false, reason: "Enter a handle to claim your link.", pill: "peachclub.live/@you", cls: "" };
+      return { valid: false, reason: "Pick a handle for your link.", pill: "peachclub.live/@you", cls: "" };
     }
-    if (clean.length < 3 || !HANDLE_RE.test(clean)) {
-      return { valid: false, reason: "Handle must be 3–30 chars (letters, numbers, hyphens).", pill: "Min 3 chars", cls: "is-taken" };
+    if (!HANDLE_RE.test(clean)) {
+      return { valid: false, reason: api.message("invalid_handle"), pill: "3 characters or more", cls: "is-taken" };
     }
-    if (RESERVED_HANDLES[clean]) {
-      return { valid: false, reason: "@" + clean + " is reserved — try another handle.", pill: "Reserved", cls: "is-taken" };
+    var answer = Object.prototype.hasOwnProperty.call(handleAnswers, clean) ? handleAnswers[clean] : undefined;
+    if (answer) {
+      return {
+        valid: false,
+        reason: api.message({ taken: "handle_taken", reserved: "handle_reserved" }[answer] || "invalid_handle"),
+        pill: answer === "taken" ? "Taken" : "Not available",
+        cls: "is-taken"
+      };
     }
-    if (handleAvailability[clean] === false) {
-      return { valid: false, reason: "@" + clean + " is already claimed — try another handle.", pill: "Taken", cls: "is-taken" };
-    }
-    if (backendStatus && handleAvailability[clean] !== true) {
-      return { valid: true, clean: clean, pill: "Checking...", cls: "" };
-    }
-    return { valid: true, clean: clean, pill: "Available", cls: "is-valid" };
+    // Never "Available" before the server said so.
+    return { valid: true, clean: clean, pill: answer === null ? "Available" : "", cls: answer === null ? "is-valid" : "" };
   }
 
-  function scheduleHandleAvailabilityCheck(clean) {
-    if (handleCheckTimer) {
-      clearTimeout(handleCheckTimer);
-      handleCheckTimer = null;
-    }
-    if (!backendStatus || !HANDLE_RE.test(clean) || RESERVED_HANDLES[clean]) {
-      return;
-    }
-    if (Object.prototype.hasOwnProperty.call(handleAvailability, clean)) {
-      return;
-    }
-
-    var seq = ++handleCheckSeq;
+  function checkHandle(clean) {
+    clearTimeout(handleCheckTimer);
+    if (Object.prototype.hasOwnProperty.call(handleAnswers, clean)) return;
+    handlePill.textContent = "Checking...";
     handleCheckTimer = setTimeout(function () {
-      fetch(apiBase + "/handles/" + encodeURIComponent(clean) + "/available", {
-        credentials: "include"
-      })
-        .then(function (res) {
-          if (!res.ok) throw new Error("check_failed");
-          return res.json();
-        })
-        .then(function (data) {
-          if (seq !== handleCheckSeq) return;
-          handleAvailability[clean] = Boolean(data && data.available);
-          if (handleInput.value.replace(/-+$/, "") === clean) {
-            updateHandleUI(true);
-          }
-        })
-        .catch(function () {
-          // Keep client-side validation if DB is not connected yet
-        });
-    }, 240);
+      api.get("/creators/handles/" + encodeURIComponent(clean) + "/availability", 5000).then(
+        function (data) {
+          handleAnswers[clean] = data.available ? null : data.reason;
+        },
+        function () {} // no answer: say nothing about it. The server checks again when signing up.
+      ).then(function () {
+        if (handleInput.value.replace(/-+$/, "") === clean) updateHandleUI(true);
+      });
+    }, 300);
   }
 
   function getSelectedNiches() {
@@ -208,6 +143,7 @@
     authStatus.textContent = msg;
     authStatus.className = "pc-status" + (tone ? " is-" + tone : "");
     authStatus.hidden = false;
+    authStatus.scrollIntoView({ block: "nearest" }); // on a phone the buttons are far below it
   }
 
   function clearStatus() {
@@ -227,8 +163,9 @@
     handlePill.className = "pc-handle-pill" + (state.cls ? " " + state.cls : "");
     handleWrap.classList.toggle("is-invalid", Boolean(clean) && !state.valid);
 
+    clearTimeout(handleCheckTimer);
     if (!skipRemoteCheck && state.valid) {
-      scheduleHandleAvailabilityCheck(state.clean);
+      checkHandle(state.clean);
     }
 
     if (currentMode === "signup") {
@@ -351,61 +288,177 @@
     });
   });
 
-  oauthButtons.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var provider = btn.getAttribute("data-provider");
-      var providerName = provider === "instagram" ? "Instagram" : "YouTube";
-      var niches = getSelectedNiches();
-      var claimed = "";
+  function signupForm() {
+    var state = updateHandleUI(true);
+    var niches = getSelectedNiches();
+    if (!state.valid) {
+      handleWrap.classList.add("is-invalid");
+      handleInput.focus();
+      showStatus(state.reason, "error");
+      return null;
+    }
+    if (!niches.length) {
+      showStatus(api.message("invalid_lanes"), "error");
+      return null;
+    }
+    if (!acceptTerms.checked) {
+      acceptTerms.focus();
+      showStatus(api.message("terms_required"), "error");
+      return null;
+    }
+    return { mode: "signup", handle: state.clean, lanes: niches.join(",").toLowerCase(), accept_terms: "1" };
+  }
 
-      if (currentMode === "signup") {
-        var state = updateHandleUI(true);
-        if (!state.valid) {
-          handleWrap.classList.add("is-invalid");
-          handleInput.focus();
-          showStatus(state.reason, "error");
-          return;
-        }
-        if (!niches.length) {
-          showStatus("Pick at least 1 creator lane (up to " + MAX_NICHES + ") to continue.", "error");
-          return;
-        }
-        claimed = state.clean;
-      }
+  function setBusy(busy) {
+    oauthButtons.forEach(function (btn) { btn.disabled = busy; });
+  }
 
-      if (backendStatus && backendStatus[provider]) {
-        var startParams = new URLSearchParams({ mode: currentMode });
-        if (currentMode === "signup") {
-          startParams.set("handle", claimed);
-          startParams.set(
-            "lanes",
-            niches.map(function (l) { return l.toLowerCase(); }).join(",")
-          );
-        }
-        window.location.assign(apiBase + "/" + provider + "/start?" + startParams.toString());
+  function startSignIn(platform) {
+    var params = currentMode === "signup" ? signupForm() : { mode: "login" };
+    if (!params) return;
+    if (currentMode === "signup") saveDraft();
+    setBusy(true);
+    // Not known yet, or not reachable a moment ago: ask (again) before sending anyone away.
+    (providers ? Promise.resolve() : loadProviders()).then(function () {
+      if (providers && providers[platform].enabled && (currentMode === "login" || providers.signups_enabled)) {
+        window.location.assign(api.startUrl(platform, params));
         return;
       }
+      setBusy(false);
+      if (providers) {
+        showStatus(api.message(providers[platform].enabled ? "signups_paused" : "platform_unavailable"), "error");
+        providers = null; // ask again next time
+      } else {
+        // Until the API is live, this is what everyone on peachclub.live sees. Then change it to message("offline").
+        showStatus("Creator sign-in opens soon. We're finishing the last checks.", "info");
+      }
+    });
+  }
 
-      // Developer hints only on a local machine; creators on the live site get a plain message.
-      var isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
+  oauthButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () { startSignIn(btn.getAttribute("data-provider")); });
+  });
+  window.addEventListener("pageshow", function () { setBusy(false); }); // back button
 
-      if (backendStatus && !backendStatus[provider]) {
+  function saveDraft() {
+    try {
+      window.sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({ handle: handleInput.value, lanes: getSelectedNiches(), terms: acceptTerms.checked })
+      );
+    } catch (error) { /* private mode: they type it again */ }
+  }
+
+  function restoreDraft() {
+    try {
+      var draft = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY));
+      if (!draft) return;
+      handleInput.value = draft.handle;
+      acceptTerms.checked = draft.terms;
+      nicheInputs.forEach(function (input) { input.checked = draft.lanes.indexOf(input.value) >= 0; });
+      nicheCount.textContent = draft.lanes.length + " / " + MAX_NICHES + " selected";
+      updateHandleUI();
+    } catch (error) { /* nothing usable */ }
+  }
+
+  /* ---- Second step: which account, or a 2FA code ------------------------------------------------------------ */
+
+  function showStep(name) {
+    document.querySelector(".pc-seg").hidden = Boolean(name);
+    document.getElementById("sign-in-options").hidden = Boolean(name);
+    stepAccount.hidden = name !== "account";
+    stepCode.hidden = name !== "code";
+  }
+
+  var connecting = false; // a logged-in creator adding an account: back to the welcome page, not the login form
+
+  function openPendingStep() {
+    api.get("/auth/pending").then(function (pending) {
+      connecting = pending.mode === "connect";
+      showStep(pending.step);
+      eyebrowText.textContent = "One more step";
+      if (pending.step === "account") {
+        authTitle.textContent = "Which account?";
+        authLede.textContent = "You shared more than one Instagram account. Pick the one to use here.";
+        accountChoices.textContent = "";
+        pending.accounts.forEach(function (account) {
+          var button = document.createElement("button");
+          button.type = "button";
+          button.className = "pc-choice";
+          button.textContent = account.username ? "@" + account.username : "Account " + account.id;
+          button.addEventListener("click", function () {
+            finishStep("/auth/pending/account", { account_id: account.id }, accountChoices.querySelectorAll("button"));
+          });
+          accountChoices.appendChild(button);
+        });
+      } else {
+        authTitle.textContent = "Enter your code";
+        authLede.textContent = "Open your authenticator app and type the 6-digit code for peach club.";
+        codeInput.focus();
+      }
+    }).catch(function (error) {
+      showStatus(api.message(error.code), "error");
+    });
+  }
+
+  function finishStep(path, body, buttons) {
+    clearStatus();
+    buttons.forEach(function (button) { button.disabled = true; });
+    api.post(path, body).then(
+      function (answer) {
+        if (/^\/login\//.test(answer.next)) {
+          codeInput.value = "";
+          openPendingStep(); // a code comes after choosing the account
+        } else {
+          api.go(answer.next);
+        }
+      },
+      function (error) {
+        if (error.code === "session_expired") return startOver(error.code);
+        var minutes = Math.ceil(error.retryAfter / 60);
         showStatus(
-          isLocal
-            ? providerName + " isn't configured in the backend's .env yet."
-            : "Signing in with " + providerName + " is paused for a moment. Please try again later.",
+          error.code === "rate_limited" && path === "/auth/pending/two-factor" && !recoveryCode
+            ? "Too many tries. Use a recovery code, or wait " + minutes + (minutes === 1 ? " minute." : " minutes.")
+            : api.message(error.code),
           "error"
         );
-        return;
       }
-
-      showStatus(
-        isLocal
-          ? "The backend isn't reachable. Start it and proxy /api to it to try " + providerName + " sign-in."
-          : "Creator sign-in opens soon. We're finishing the last checks with " + providerName + ".",
-        isLocal ? "error" : "info"
-      );
+    ).then(function () {
+      buttons.forEach(function (button) { button.disabled = false; });
     });
+  }
+
+  function startOver(code) {
+    var forgotten = api.remove("/auth/pending").catch(function () {}); // it ends by itself after 5 minutes anyway
+    if (connecting) {
+      forgotten.then(function () { api.go("/welcome/" + (code ? "?error=" + code : "")); });
+      return;
+    }
+    showStep(null);
+    setMode("login");
+    if (code) showStatus(api.message(code), "error");
+  }
+
+  stepCode.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var code = codeInput.value.trim();
+    if (!code) return codeInput.focus();
+    finishStep("/auth/pending/two-factor", { code: code }, stepCode.querySelectorAll("button"));
+  });
+
+  codeKind.addEventListener("click", function () {
+    recoveryCode = !recoveryCode;
+    clearStatus();
+    codeInput.value = "";
+    codeInput.inputMode = recoveryCode ? "text" : "numeric";
+    codeInput.autocomplete = recoveryCode ? "off" : "one-time-code";
+    document.getElementById("login-code-label").textContent = recoveryCode ? "Recovery code" : "6-digit code";
+    codeKind.textContent = recoveryCode ? "Use the app's 6-digit code instead" : "Use a recovery code instead";
+    codeInput.focus();
+  });
+
+  document.querySelectorAll("[data-start-over]").forEach(function (button) {
+    button.addEventListener("click", function () { startOver(); });
   });
 
   dealToast.addEventListener("click", function () {
@@ -419,23 +472,16 @@
     dealToast.classList.add("is-pop");
   });
 
-  // Initialize from URL hash (#signup or #login) and ?error=<code>
-  var initParams = new URLSearchParams(window.location.search);
-  var urlError = initParams.get("error");
-  var initialHash = window.location.hash.replace("#", "").toLowerCase();
-  var signupErrorCodes = {
-    handle_taken: true,
-    invalid_handle: true,
-    invalid_lanes: true,
-    ig_not_professional: true,
-    below_ig_threshold: true,
-    below_yt_threshold: true,
-    yt_subscribers_hidden: true
-  };
-  var initialMode = initialHash === "signup" || (urlError && signupErrorCodes[urlError]) ? "signup" : "login";
-  setMode(initialMode, true);
+  // Start: #signup or #login, ?error=<code> after a failed sign-in, ?step=... when one more step is needed.
+  var query = new URLSearchParams(window.location.search);
+  var urlError = query.get("error");
+  var signingUp = query.get("mode") === "signup" || window.location.hash.toLowerCase() === "#signup";
+  setMode(signingUp ? "signup" : "login", true);
   if (urlError) {
-    showStatus(ERROR_MESSAGES[urlError] || "Authentication error (" + urlError + "). Please try again.", "error");
+    if (signingUp) restoreDraft();
+    showStatus(api.message(urlError), "error");
+    window.history.replaceState(null, "", window.location.pathname + "#" + currentMode); // not again on reload
   }
-  loadBackendStatus();
+  if (query.has("step")) openPendingStep();
+  loadProviders();
 })();

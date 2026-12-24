@@ -23,11 +23,11 @@ RewriteCond %{DOCUMENT_ROOT}/$1.html -f
 RewriteRule ^([a-z-]+)$ /$1.html [L]
 
 # Any other unknown address goes to the home page. A redirect, not a rewrite: the landing page uses relative
-# paths, which would break if it were served at a deeper address. Missing files under /assets and /login, and
+# paths, which would break if it were served at a deeper address. Missing files under /assets, /login and /welcome, and
 # any /api/... (the API is on api.peachclub.live, so an /api call here is a bug), still 404.
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
-RewriteCond %{REQUEST_URI} !^/(assets|api|login|\.well-known)/
+RewriteCond %{REQUEST_URI} !^/(assets|api|login|welcome|\.well-known)/
 RewriteRule ^ / [R=302,L]
 
 <IfModule mod_headers.c>

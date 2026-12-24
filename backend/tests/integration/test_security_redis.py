@@ -5,7 +5,9 @@ Need TEST_REDIS_URL and TEST_DATABASE_ADMIN_URL (tests/redis_support.py, tests/d
 
 from __future__ import annotations
 
+import json
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import pytest
@@ -16,11 +18,11 @@ from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.core.config import Settings
+from app.core.cookies import SESSION_COOKIE
 from app.core.rate_limit import rate_limit_dependency
 from app.core.security import (
     CLIENT_HEADER_NAME,
     CLIENT_HEADER_VALUE,
-    SESSION_COOKIE,
     SESSION_TTL_SECONDS,
     SessionStore,
     hash_session_token,
@@ -67,7 +69,7 @@ async def test_session_store_hashes_tokens_refreshes_and_revokes(clean_redis: tu
     assert loaded is not None
     assert loaded[1] is False  # fresh session, no refresh needed yet
 
-    # Simulate half-expired session (< 15 days remaining) -> sliding expiry extends TTL back to ~30 days.
+    # Not visited for a while: the next visit gives it 30 days again.
     await redis.expire(sess_key, 3600)
     refreshed = await store.get(token1)
     assert refreshed is not None
@@ -81,6 +83,44 @@ async def test_session_store_hashes_tokens_refreshes_and_revokes(clean_redis: tu
     deleted_count = await store.delete_all_for_creator(creator_id)
     assert deleted_count == 1
     assert await store.get(token2) is None
+
+
+async def _set_age(redis: Redis, token: str, *, days: float, ttl_days: float) -> None:
+    key = f"pc:sess:{hash_session_token(token)}"
+    data = json.loads(await redis.get(key))
+    data["created_at"] = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+    await redis.set(key, json.dumps(data), ex=int(ttl_days * 86400))
+
+
+@pytest.mark.parametrize(
+    ("days_old", "ttl_days", "expected_ttl_days"),
+    [
+        (0.5, 29.5, None),  # visited today: nothing to renew
+        (2, 28, 30),  # once a day, so Safari's 7-day limit never catches a weekly visitor
+        (80, 8, 10),  # never past 90 days in total
+        (89.5, 0.4, None),
+    ],
+)
+async def test_sessions_are_renewed_daily_up_to_90_days(
+    clean_redis: tuple[str, Redis], days_old: float, ttl_days: float, expected_ttl_days: float | None
+) -> None:
+    _, redis = clean_redis
+    store = SessionStore(redis)
+    token, _ = await store.create(uuid.uuid4())
+    await _set_age(redis, token, days=days_old, ttl_days=ttl_days)
+    loaded = await store.get(token)
+    assert loaded is not None
+    assert loaded[1] is (expected_ttl_days is not None)
+    ttl = await redis.ttl(f"pc:sess:{hash_session_token(token)}")
+    assert ttl == pytest.approx((expected_ttl_days or ttl_days) * 86400, abs=60)
+
+
+async def test_sessions_end_after_90_days_however_active(clean_redis: tuple[str, Redis]) -> None:
+    _, redis = clean_redis
+    store = SessionStore(redis)
+    token, _ = await store.create(uuid.uuid4())
+    await _set_age(redis, token, days=90.01, ttl_days=20)
+    assert await store.get(token) is None
 
 
 async def test_current_creator_csrf_sliding_cookie_and_rate_limiting(
@@ -132,7 +172,7 @@ async def test_current_creator_csrf_sliding_cookie_and_rate_limiting(
         assert ok.status_code == 200
         assert ok.json() == {"handle": f"ananya-{suffix}"}
 
-        # Sliding refresh sets updated pc_session cookie when TTL < 15 days.
+        # A renewed session renews the browser's cookie too.
         await redis.expire(f"pc:sess:{hash_session_token(active_token)}", 600)
         refreshed_resp = client.get("/api/v1/_test/me")
         assert refreshed_resp.status_code == 200

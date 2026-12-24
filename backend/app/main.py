@@ -15,7 +15,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.core.circuit_breaker import CircuitBreakers
 from app.core.config import Settings, get_settings
-from app.core.crypto import TokenCipher, build_token_cipher
+from app.core.crypto import build_token_cipher
 from app.core.errors import UnhandledErrorMiddleware, register_exception_handlers
 from app.core.flags import DbFlagSource, FeatureFlags, FlagSource, SettingsFlagSource
 from app.core.health import ReadinessRegistry
@@ -32,6 +32,8 @@ from app.core.security import SessionStore
 from app.db.schema import SchemaGate
 from app.db.session import Database, app_credentials
 from app.modules.auth.router import router as auth_router
+from app.modules.auth.router import two_factor_router
+from app.modules.creators.router import router as creators_router
 from app.modules.health.router import router as health_router
 from app.modules.social.providers import open_providers
 
@@ -96,18 +98,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.flags = flags
     app.state.readiness = readiness
     app.state.redis = redis
+    app.state.redis_circuit = circuit
     app.state.sessions = sessions
     app.state.rate_limiter = rate_limiter
-    cipher: TokenCipher | None = None  # set in lifespan when configured; services needing it check (M5)
-    app.state.cipher = cipher
+    app.state.cipher = None  # set in lifespan when configured; auth_context() checks
 
     security_headers = SecurityHeaders(hsts=not settings.is_development)
     register_exception_handlers(app, security_headers)
     _add_middleware(app, settings, security_headers)
 
     api = APIRouter(prefix=API_PREFIX)
-    api.include_router(health_router)
-    api.include_router(auth_router)
+    for router in (health_router, auth_router, two_factor_router, creators_router):
+        api.include_router(router)
     app.include_router(api)
     return app
 

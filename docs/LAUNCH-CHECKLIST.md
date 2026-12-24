@@ -62,12 +62,12 @@ These take weeks, so start them now. The final review step needs a working sign-
 ### Meta (Instagram) (You)
 - [x] Meta domain verification: `peachclub.live` verified with a DNS TXT record at Hostinger (2026-12-23). Keep that record. This is separate from Business Verification below.
 - [x] (owner, 2026-12-24) Meta for Developers: app "Peach Club" created, with the use case "Manage messaging & content on Instagram".
-- [ ] Create the login configuration: Facebook Login for Business → Configurations. System-user access token, never expires, Instagram accounts only, `instagram_basic` + `instagram_manage_insights` only. Then choose it under "API setup with Unified login".
-- [ ] Put `IG_APP_ID` and `IG_APP_SECRET` (App settings → Basic) and `IG_CONFIG_ID` in `backend/.env`. Never in chat or GitHub.
+- [x] (owner, 2026-12-24) Login configuration "PeachClub Creator Login", ID `2659270551213860`: system-user access token, never expires, Instagram accounts only, `instagram_basic` + `instagram_manage_insights` only. Meta marks it "Instagram Login Compatible" and it is chosen under "API setup with Unified login".
+- [x] (owner, 2026-12-24) `IG_APP_ID`, `IG_APP_SECRET` and `IG_CONFIG_ID` are in `backend/.env`, and Meta accepts the ID and secret. Never put the secret in chat or GitHub. `IG_REDIRECT_URI` there is still a placeholder: set it with the live API or a tunnel.
 - [ ] App settings → Advanced: switch on "Require App Secret" (the backend already sends the proof).
 - [ ] Meta **Business Verification**. This usually needs business documents, so start early.
 - [ ] App settings: privacy URL, terms URL. Use `https://peachclub.live/data-deletion` as the "data deletion instructions URL" for now; the automatic callback comes in M6.
-- [ ] Redirect URI: `https://api.peachclub.live/api/v1/auth/instagram/callback`.
+- [x] (owner, 2026-12-24) Redirect URI `https://api.peachclub.live/api/v1/auth/instagram/callback`, also under Valid OAuth Redirect URIs.
 - [ ] Add a tester: a person with a role on the app and full control of a business portfolio **other than** "Peach Club" that holds a Professional Instagram account.
 - [ ] Become a Tech Provider (needed because we read other businesses' accounts).
 - [ ] Later (after Phase 2): screencast + App Review (advanced access) for `instagram_basic`, `instagram_manage_insights` and `public_profile`.
@@ -82,7 +82,10 @@ with a real creator account: needs the Instagram keys, and M5 for signing in).
 | | Milestone | Needed for the review demo? |
 |---|---|---|
 | [x] | **M4** YouTube and Instagram connectors + metrics (with circuit breaker) | Yes |
-| [ ] | **M5** Sign-in flow + creator accounts; the `/login/` page wired to the real API | Yes |
+| [x] | **M5** Sign-in flow + creator accounts + optional 2FA; `/login/` wired to the real API; `/welcome/` page. Built and tested with stand-ins for Google and Meta (2026-12-24); code review by Helium still owed | Yes |
+| [x] | Real YouTube account (2026-12-24, on this Mac): sign-up, log-out, 2FA on, log-in with an authenticator code. Reading stats and renewing access work too, but that channel is empty | Yes |
+| [ ] | Read the stats of a YouTube channel that has videos and viewers | Yes |
+| [ ] | Try M5 with a real Instagram account; check whether Instagram lets creators untick a permission | Yes |
 | [ ] | **M6** Stats endpoints, background sync, Meta webhooks, **7-day deletion** (P1), Meta deletion callback (P5) | Deletion parts yes |
 | [ ] | **M7** Docs, load test, remove the old prototype | Before public launch |
 | [ ] | **M8** Creator onboarding + dashboard pages | Before public launch |
@@ -108,7 +111,9 @@ with a real creator account: needs the Instagram keys, and M5 for signing in).
 - [ ] Have a lawyer read the privacy policy and terms. They are drafts written from what the code does.
 - [ ] A legal entity name to replace "peach club." as the operator (Meta and Google ask for one).
 - [ ] Monitoring: an uptime check on the site and the API, error alerts to your phone, one tested database restore.
-- [ ] Remove the "sign-in opens soon" message from `/login/`.
+- [ ] Change the "sign-in opens soon" message in `/login/app.js` to the "can't reach" one.
+- [ ] Try logging in with Safari on an iPhone: it may cut our cookies to 7 days (we renew them daily, so weekly visitors stay logged in).
+- [ ] If `terms.html` changes, set `TERMS_VERSION` to its new "Last updated" date.
 
 ---
 

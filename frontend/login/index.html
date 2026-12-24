@@ -60,6 +60,26 @@
 
         <div class="pc-status" id="auth-status" role="status" aria-live="polite" hidden></div>
 
+        <!-- Second step of a sign-in: which account, or a 2FA code. Replaces everything below while shown. -->
+        <div class="pc-step" id="step-account" hidden>
+          <div class="pc-choices" id="account-choices"></div>
+          <button type="button" class="pc-link-btn" data-start-over>Start over</button>
+        </div>
+
+        <form class="pc-step" id="step-code" hidden novalidate>
+          <div class="pc-field">
+            <label for="login-code" class="pc-lbl-text" id="login-code-label">6-digit code</label>
+            <div class="pc-handle-wrap">
+              <input id="login-code" type="text" class="pc-handle-input pc-code-input" inputmode="numeric"
+                autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="40">
+            </div>
+          </div>
+          <button type="submit" class="pc-oauth-btn pc-oauth-btn--ig">Log in</button>
+          <button type="button" class="pc-link-btn" id="code-kind">Use a recovery code instead</button>
+          <button type="button" class="pc-link-btn" data-start-over>Start over</button>
+        </form>
+
+        <div class="pc-step" id="sign-in-options">
         <!-- Sign-up only fields: handle claim + niche chips -->
         <div class="pc-signup-fields" id="signup-fields" hidden>
           <div class="pc-field">
@@ -81,7 +101,7 @@
                 aria-describedby="handle-hint"
               >
             </div>
-            <p class="pc-field-hint" id="handle-hint">Letters, numbers, and hyphens. You can adjust this later.</p>
+            <p class="pc-field-hint" id="handle-hint">Letters, numbers and hyphens. Choose well: it can't be changed for now.</p>
           </div>
 
           <div class="pc-field">
@@ -100,6 +120,12 @@
               <label class="pc-chip"><input type="checkbox" name="niche" value="Travel"><span>Travel</span></label>
             </div>
           </div>
+
+          <label class="pc-check">
+            <input type="checkbox" id="accept-terms">
+            <span>I'm 18 or older, and I agree to the <a href="../terms.html" target="_blank">Terms</a> and
+              <a href="../privacy.html" target="_blank">Privacy Policy</a>.</span>
+          </label>
         </div>
 
         <!-- Primary Social OAuth Buttons -->
@@ -148,14 +174,14 @@
         </div>
 
         <p class="pc-consent">
-          By continuing, you agree to our <a href="../terms.html">Terms</a> and <a href="../privacy.html">Privacy Policy</a>.
-          We only read your public profile and stats; we never post for you.
+          We only read your public profile and stats. We never post for you.
         </p>
 
         <p class="pc-auth-switch">
           <span id="switch-prompt">New to peach club.?</span>
           <button type="button" class="pc-link-btn" id="switch-mode-btn">Claim your handle</button>
         </p>
+        </div>
       </div>
 
       <!-- Right Column: Concept A "Scene" Stage -->
@@ -294,6 +320,7 @@
     </span>
   </footer>
 
+  <script src="api.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

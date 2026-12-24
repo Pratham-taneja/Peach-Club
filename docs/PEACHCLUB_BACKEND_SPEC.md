@@ -237,6 +237,9 @@ Keep the list in config so it can grow without a migration.
 
 ### 7.4 OAuth flow (both platforms)
 
+> **Built in M5 with changes:** cookies, redirects, 2FA and the "which account?" step are in
+> [M5-DESIGN.md](M5-DESIGN.md), which overrides sections 7.4 to 7.6 where they differ.
+
 **Start (`GET /auth/{platform}/start`)**
 1. Validate `mode`.
    - `signup`: validate the handle (regex, reserved, not taken) and the lanes.
