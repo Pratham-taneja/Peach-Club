@@ -1,0 +1,32 @@
+{
+  "kind": "youtube#channelListResponse",
+  "items": [
+    {
+      "id": "UCfakeChannel01",
+      "snippet": {
+        "title": "Fake Creator",
+        "customUrl": "@fakecreator",
+        "thumbnails": {
+          "default": {
+            "url": "https://yt3.ggpht.com/fake=s88"
+          },
+          "high": {
+            "url": "https://yt3.ggpht.com/fake=s800"
+          }
+        }
+      },
+      "contentDetails": {
+        "relatedPlaylists": {
+          "likes": "",
+          "uploads": "UUfakeChannel01"
+        }
+      },
+      "statistics": {
+        "viewCount": "9000000",
+        "subscriberCount": "84500",
+        "hiddenSubscriberCount": false,
+        "videoCount": "212"
+      }
+    }
+  ]
+}

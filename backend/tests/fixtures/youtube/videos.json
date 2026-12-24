@@ -1,0 +1,105 @@
+{
+  "kind": "youtube#videoListResponse",
+  "items": [
+    {
+      "id": "vid-new",
+      "snippet": {
+        "publishedAt": "2026-12-22T10:00:00Z",
+        "title": "Not stored",
+        "liveBroadcastContent": "none"
+      },
+      "contentDetails": {
+        "duration": "PT30S"
+      },
+      "status": {
+        "privacyStatus": "public"
+      },
+      "statistics": {
+        "viewCount": "999999",
+        "likeCount": "1",
+        "favoriteCount": "0",
+        "commentCount": "1"
+      }
+    },
+    {
+      "id": "vid-short",
+      "snippet": {
+        "publishedAt": "2026-12-18T10:00:00Z",
+        "title": "Not stored",
+        "liveBroadcastContent": "none"
+      },
+      "contentDetails": {
+        "duration": "PT45S"
+      },
+      "status": {
+        "privacyStatus": "public"
+      },
+      "statistics": {
+        "viewCount": "30000",
+        "likeCount": "900",
+        "favoriteCount": "0",
+        "commentCount": "100"
+      }
+    },
+    {
+      "id": "vid-long",
+      "snippet": {
+        "publishedAt": "2026-12-10T10:00:00Z",
+        "title": "Not stored",
+        "liveBroadcastContent": "none"
+      },
+      "contentDetails": {
+        "duration": "PT12M3S"
+      },
+      "status": {
+        "privacyStatus": "public"
+      },
+      "statistics": {
+        "viewCount": "10000",
+        "likeCount": "400",
+        "favoriteCount": "0",
+        "commentCount": "100"
+      }
+    },
+    {
+      "id": "vid-live",
+      "snippet": {
+        "publishedAt": "2026-12-09T10:00:00Z",
+        "title": "Not stored",
+        "liveBroadcastContent": "live"
+      },
+      "contentDetails": {
+        "duration": "P0D"
+      },
+      "status": {
+        "privacyStatus": "public"
+      },
+      "statistics": {
+        "viewCount": "5",
+        "likeCount": "0",
+        "favoriteCount": "0",
+        "commentCount": "0"
+      }
+    },
+    {
+      "id": "vid-private",
+      "snippet": {
+        "publishedAt": "2026-12-08T10:00:00Z",
+        "title": "Not stored",
+        "liveBroadcastContent": "none"
+      },
+      "contentDetails": {
+        "duration": "PT5M"
+      },
+      "status": {
+        "privacyStatus": "private"
+      },
+      "statistics": {
+        "viewCount": "2",
+        "likeCount": "0",
+        "favoriteCount": "0",
+        "commentCount": "0"
+      }
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "data": [
+    {
+      "name": "views",
+      "period": "lifetime",
+      "id": "1/insights/views/lifetime",
+      "values": [
+        {
+          "value": 20000
+        }
+      ]
+    },
+    {
+      "name": "reach",
+      "period": "lifetime",
+      "id": "1/insights/reach/lifetime",
+      "values": [
+        {
+          "value": 15000
+        }
+      ]
+    },
+    {
+      "name": "saved",
+      "period": "lifetime",
+      "id": "1/insights/saved/lifetime",
+      "values": [
+        {
+          "value": 100
+        }
+      ]
+    },
+    {
+      "name": "shares",
+      "period": "lifetime",
+      "id": "1/insights/shares/lifetime",
+      "values": [
+        {
+          "value": 50
+        }
+      ]
+    },
+    {
+      "name": "total_interactions",
+      "period": "lifetime",
+      "id": "1/insights/total_interactions/lifetime",
+      "values": [
+        {
+          "value": 700
+        }
+      ]
+    }
+  ]
+}

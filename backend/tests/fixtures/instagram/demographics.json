@@ -1,0 +1,35 @@
+{
+  "data": [
+    {
+      "name": "follower_demographics",
+      "period": "lifetime",
+      "total_value": {
+        "breakdowns": [
+          {
+            "dimension_keys": [
+              "timeframe",
+              "country"
+            ],
+            "results": [
+              {
+                "dimension_values": [
+                  "THIS_MONTH",
+                  "US"
+                ],
+                "value": 200
+              },
+              {
+                "dimension_values": [
+                  "THIS_MONTH",
+                  "IN"
+                ],
+                "value": 800
+              }
+            ]
+          }
+        ]
+      },
+      "id": "x"
+    }
+  ]
+}

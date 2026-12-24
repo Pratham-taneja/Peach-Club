@@ -23,6 +23,10 @@ DEFAULT_RESERVED_HANDLES = (
 )
 DEFAULT_LANES = "beauty,fashion,lifestyle,food,tech,fitness,comedy,travel"
 
+_PLATFORM_SETTINGS = {
+    "instagram": ("ig_app_id", "ig_app_secret", "ig_redirect_uri"),
+    "youtube": ("google_client_id", "google_client_secret", "google_redirect_uri"),
+}
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
@@ -148,7 +152,7 @@ class Settings(BaseSettings):
     ig_app_id: str | None = None
     ig_app_secret: SecretStr | None = None
     ig_redirect_uri: str | None = None
-    ig_graph_version: str = "v25.0"
+    ig_graph_version: str = Field(default="v25.0", pattern=r"^v\d+\.\d+$")  # part of every Instagram URL
 
     # --- YouTube ---------------------------------------------------------------------------------------------
     google_client_id: str | None = None
@@ -241,6 +245,7 @@ class Settings(BaseSettings):
         )
         if problem:
             raise ValueError(problem)
+        self._validate_production_platforms()
         if self.db_ssl_mode is not DbSslMode.VERIFY_FULL:
             raise ValueError("Production requires DB_SSL_MODE=verify-full.")
         local_only = set(self.allowed_hosts) <= _LOCAL_HOSTS
@@ -255,6 +260,16 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"FORWARDED_ALLOW_IPS entry {entry!r} is not an IP address or CIDR (and '*' is not allowed)."
                 ) from None
+
+    def _validate_production_platforms(self) -> None:
+        for platform, missing in self.partly_configured_platforms().items():
+            raise ValueError(
+                f"{platform} is only partly configured: set {', '.join(missing)}, or clear its other settings."
+            )
+        for name in ("ig_redirect_uri", "google_redirect_uri"):
+            uri = getattr(self, name)
+            if uri and not (urlsplit(uri).scheme.lower() == "https" and urlsplit(uri).hostname):
+                raise ValueError(f"{name.upper()} must be a full https address in production.")
 
     # --- Derived values ----------------------------------------------------------------------------------
     @property
@@ -275,6 +290,15 @@ class Settings(BaseSettings):
         if self.token_cipher is TokenCipherKind.KMS:
             return True
         return self.token_enc_keys is not None or bool(self.token_enc_active_key_id)
+
+    def partly_configured_platforms(self) -> dict[str, list[str]]:
+        """Platform -> the settings still missing, for platforms with some but not all of them."""
+        problems: dict[str, list[str]] = {}
+        for platform, names in _PLATFORM_SETTINGS.items():
+            missing = [name.upper() for name in names if not getattr(self, name)]
+            if 0 < len(missing) < len(names):
+                problems[platform] = missing
+        return problems
 
     @property
     def instagram_configured(self) -> bool:

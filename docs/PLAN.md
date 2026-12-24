@@ -355,3 +355,66 @@ site sends no visitor data to any third party itself.
 
 The pages are drafts written from what the code does; they are not legal advice. Have them reviewed before
 public launch.
+
+### M4 providers and metrics (2026-12-23): reviewed by Gemini Helium
+
+Built by Claude, tests first. Checked before the review: 36 deliberate one-line breaks (each made a test fail,
+except one that a second guard covers), real Google and Meta servers with fake tokens, hung / dripping / dropped
+connections, and stopping Redis mid-use. **Not verified:** a successful call with a real creator's token, on either
+platform. That needs M5 (sign-in) and the Instagram keys.
+
+Where the code deliberately differs from the spec:
+
+| # | Spec section 10 says | The code does | Why |
+|---|---|---|---|
+| N1 | Google HTTP 401 means the creator must reconnect. | On Google's token endpoint only `invalid_grant` does; `invalid_client` and similar are `misconfigured`. | Google answers 401 `invalid_client` when *our* secret is wrong (seen live). It would have disconnected every YouTube account. |
+| N2 | Demographic key = all `dimension_values` joined. | Leaves out the `timeframe` value. | Meta's sample response puts it first, giving `LAST_90_DAYS\|IN` instead of `IN`. |
+| N3 | Exclude live and very new videos. | Also excludes private and unlisted ones (`part=status`), and reads 50 playlist entries instead of 30. | The creator's own token may list them. Same quota cost. |
+| N4 | Skip an Instagram post whose insights fail. | Skips refused posts and at most 2 (and at most a quarter of the posts) that fail with server errors; more, or a timeout or rate limit, fails the sync. | During an outage the average would silently cover only the remaining posts. The last good snapshot stays visible. |
+| N5 | City percentages are of the listed rows. | Of everyone whose country is known; no cities if that is unknown. | Meta lists only the top 45 cities. **YouTube countries are still shares of the top 25**, as in the spec. |
+| N6 | Retry 5xx and 429 twice. | Never repeats an OAuth code exchange; a `Retry-After` over 5 s is reported, not waited for. | A code works once; waiting would hold a worker. |
+| N7 | Instagram tokens travel in URLs. | Data calls use the `Authorization` header (Meta reads it: checked live). | Only the long-lived exchange and refresh need the URL. |
+| N8 | Interactions fall back to a sum. | Only when likes, comments, saves and shares are all known. | The sum would be too low. |
+
+For M5: check `scopes` (`None` means the platform didn't say), map `NO_CHANNEL` to `no_youtube_channel`, `transient`
+to `platform_unavailable`, and an `AUTH` or `REJECTED` error during the code exchange to "please try again". For M6:
+Instagram genders are `F`/`M`/`U`, YouTube's are `female`/`male`; the dashboard needs one label for both.
+
+#### Gemini Helium review of M4 (2026-12-23): verdict "needs-attention", 20 findings
+
+From this milestone on, Gemini Helium (Antigravity CLI, read-only, on a copy without secrets) reviews in place of
+Codex (owner's decision). Its input was cut off, so it did **not** see `test_provider_http.py`,
+`test_youtube_provider.py` or the end of `test_metrics.py`. Claude checked each point; "reproduced" means a script
+showed it. **Status: the owner approved the proposals on 2026-12-23; everything marked "Fix" is fixed, tests first.**
+
+| # | Claude's severity | Finding | Checked | Proposal |
+|---|---|---|---|---|
+| R4 | high | Two broken posts are tolerated even if the account has only two: an empty snapshot replaces good numbers. | Reproduced | Fix: fail when more than a quarter of the posts are broken |
+| R3 | high | After a server error a post is retried without `views`, so a Reel can be saved with its views missing. | Reproduced | Fix: use the reduced metrics only when Meta refuses the full set |
+| R10 | medium | City shares jump (Delhi 100%) when the country breakdown is missing. | Reproduced | Fix: skip cities then |
+| R1, R2, R5 | medium | Circuit breaker: state can expire during the test call; a permit from memory can close the shared breaker; an old success resets the in-memory count. | Reproduced | Fix: probe tokens, report to the store that issued the permit |
+| R6 | medium | Sign-in and data calls share a breaker, so a used-up data quota also blocks token refresh. | By reading | Fix: separate breakers |
+| R7 | medium | Both platforms share 50 connections: a hanging Instagram can slow YouTube sign-in. | By reading | Fix: one client per platform |
+| R13 | medium | A half-configured platform disappears without a message; redirect URIs may be http in production. | Reproduced | Fix **differently**: log it in development, refuse in production. The proposed "all or none" would stop the backend from starting today, because `IG_REDIRECT_URI` is set while the Instagram keys are pending |
+| R12, R15, R16, R19, R20 | low | Missing shares counted as 0; `Infinity` accepted; empty scopes read as unknown; missing privacy status read as public; `Retry-After: 0` skips the wait and absurd durations crash. | Reproduced | Fix |
+| R14 | low | Test gaps matching the above. | By reading | Fix with each item |
+| R11 | low | Configuration errors in demographics "swallowed". | Partly wrong: `provider_call_failed` is logged | Log `misconfigured` as an error |
+| R8 | low | A second cancellation can leave the test call locked. | By reading | Leave: it frees itself after 75 s |
+| R9 | low | HTTP 429 never opens the breaker. | By design | Leave: per creator, and the M6 quota budget covers the app-wide limit |
+| R17, R18 | low | Old `IGTV` posts; Meta's wording for a wrong secret. | Guesses, can't be checked yet | Check with the Instagram keys |
+| R20b | low | `RedisCircuit` (M3) lets many callers try at once after its pause. | By reading | Leave for the M3 review |
+
+#### Second look by Gemini Helium (2026-12-23): 12 findings on the fixes
+
+This time it saw all the provider code and the test files it had missed. Verdict "needs-attention"; 11 points were
+real and are fixed, tests first. It has not seen these last fixes (weekly allowance: 19% left, resets 2026-12-25).
+
+| Finding | Outcome |
+|---|---|
+| Posts that Meta refuses made room for more broken ones, so an almost empty snapshot could still be saved. | Fixed: the quarter is counted over posts that aren't refused |
+| A maintenance page (HTTP 200, HTML) counted as one broken post. | Fixed: it fails the sync |
+| Calls went on after too many posts were broken. | Fixed: the rest are cancelled |
+| Congestion on a retry hid the platform's own 503 from the circuit breaker. | Fixed |
+| Endless `Retry-After` digits became infinity; report rows without a name gave a "None" group; an overflowing total gave 0% for all; `https://` without a host was accepted. | Fixed |
+| Four tests could pass with wrong code. | Fixed |
+| "A success should reset the failure count only if no failure happened since it started." | **Rejected.** Simulated at 100 calls a second with 2% ordinary errors, this opens the breaker for a healthy platform 12 times in 10 minutes, against 0 now. In a real outage successes stop, so the count isn't reset for long |

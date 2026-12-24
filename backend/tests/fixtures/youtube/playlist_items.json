@@ -1,0 +1,35 @@
+{
+  "kind": "youtube#playlistItemListResponse",
+  "items": [
+    {
+      "contentDetails": {
+        "videoId": "vid-new",
+        "videoPublishedAt": "2026-12-01T10:00:00Z"
+      }
+    },
+    {
+      "contentDetails": {
+        "videoId": "vid-short",
+        "videoPublishedAt": "2026-12-01T10:00:00Z"
+      }
+    },
+    {
+      "contentDetails": {
+        "videoId": "vid-long",
+        "videoPublishedAt": "2026-12-01T10:00:00Z"
+      }
+    },
+    {
+      "contentDetails": {
+        "videoId": "vid-live",
+        "videoPublishedAt": "2026-12-01T10:00:00Z"
+      }
+    },
+    {
+      "contentDetails": {
+        "videoId": "vid-private",
+        "videoPublishedAt": "2026-12-01T10:00:00Z"
+      }
+    }
+  ]
+}
