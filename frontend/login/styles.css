@@ -714,7 +714,6 @@ input:focus-visible {
 .pc-orb-2 { right: 8%; top: 10%; animation-delay: -0.6s; }
 .pc-orb-3 { left: 5%; bottom: 11%; animation-delay: -1.15s; }
 .pc-orb-4 { right: 6%; bottom: 9%; animation-delay: -1.7s; }
-.pc-orb-5 { left: 47%; right: auto; top: 6%; width: 42px; height: 42px; animation-delay: -2.2s; }
 
 @keyframes pc-hop {
   0%, 100% { transform: none; }
@@ -1204,7 +1203,6 @@ input:focus-visible {
   }
 
   .pc-orb-1 { left: 10%; top: 14px; }
-  .pc-orb-5 { left: 50%; right: auto; top: 12px; margin-left: -18px; }
   .pc-orb-2 { right: 10%; top: 14px; }
   .pc-orb-3 { left: 16%; bottom: 14px; }
   .pc-orb-4 { right: 16%; bottom: 14px; }
@@ -1234,11 +1232,6 @@ input:focus-visible {
   .pc-orb {
     width: 40px;
     height: 40px;
-  }
-
-  .pc-orb-5 {
-    width: 34px;
-    height: 34px;
   }
 }
 

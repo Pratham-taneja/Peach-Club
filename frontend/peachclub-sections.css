@@ -21,8 +21,8 @@
 .pc-end-brand{position:relative;padding:76px 48px 12px 60px;display:flex;flex-direction:column;align-items:flex-start;gap:26px}
 .pc-end .pc-orb{width:60px;height:60px;left:auto;right:auto;top:auto;bottom:auto}
 /* icons sit symmetrically around the pc. mark (mark: 60px from the left, 76px down, 357x220, centre x = 238px):
-   Instagram, YouTube, X across the top; Twitch and Snapchat level with the middle of the mark */
-.pc-end .pc-orb-1{left:30px;top:2px;animation-delay:0s}.pc-end .pc-orb-3{left:208px;top:-14px;animation-delay:-.5s}.pc-end .pc-orb-4{left:387px;top:2px;animation-delay:-1s}.pc-end .pc-orb-5{left:-16px;top:156px;animation-delay:-1.55s}.pc-end .pc-orb-6{left:433px;top:156px;animation-delay:-2.05s}
+   YouTube and X above it; Instagram and Snapchat level with its middle */
+.pc-end .pc-orb-1{left:-16px;top:156px;animation-delay:0s}.pc-end .pc-orb-3{left:98px;top:-6px;animation-delay:-.65s}.pc-end .pc-orb-4{left:318px;top:-6px;animation-delay:-1.3s}.pc-end .pc-orb-6{left:433px;top:156px;animation-delay:-1.95s}
 .pc-end-title{position:relative;z-index:2;margin:0;font-size:clamp(2rem,3.3vw,2.9rem);font-weight:700;line-height:0.95;letter-spacing:-0.045em;color:#151113}
 .pc-end-title span{color:#A6263E}
 .pc-end-info{display:flex;flex-direction:column;align-items:flex-start;gap:24px;padding-left:56px;border-left:1px solid rgba(21,17,19,.16)}
@@ -36,8 +36,10 @@
 .pc-end-svc{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:8px}
 .pc-end-svc li{padding:7px 14px;border-radius:999px;background:rgba(255,255,255,.72);border:1px solid #F2C3D4;font-size:0.72rem;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#151113}
 .pc-end-base{max-width:1160px;margin:0 auto;padding:20px 16px 28px;box-sizing:border-box;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;font-size:0.8rem;color:#58434B;border-top:1px solid rgba(21,17,19,.12)}
-@media (max-width:860px){.pc-end-in{grid-template-columns:minmax(0,1fr);padding:56px 16px 40px;gap:36px}.pc-end-brand{align-items:center;text-align:center;padding:64px 8px 4px}.pc-end .pc-orb{width:44px;height:44px}.pc-end .pc-orb-1{left:calc(50% - 140px);top:6px}.pc-end .pc-orb-3{left:calc(50% - 22px);top:-6px}.pc-end .pc-orb-4{left:calc(50% + 96px);top:6px}.pc-end .pc-orb-5{left:calc(50% - 175px);top:117px}.pc-end .pc-orb-6{left:calc(50% + 131px);top:117px}.pc-end-info{align-items:center;text-align:center;padding:28px 0 0;border-left:0;border-top:1px solid rgba(21,17,19,.16)}.pc-end-tag{align-items:center;letter-spacing:0.24em}.pc-end-svc{justify-content:center}.pc-end-base{justify-content:center;text-align:center}}
-@media (max-width:380px){.pc-end .pc-orb{width:34px;height:34px}.pc-end .pc-orb-5{left:calc(50% - 133px);top:28px}.pc-end .pc-orb-1{left:calc(50% - 75px);top:10px}.pc-end .pc-orb-3{left:calc(50% - 17px);top:0}.pc-end .pc-orb-4{left:calc(50% + 41px);top:10px}.pc-end .pc-orb-6{left:calc(50% + 99px);top:28px}}
+/* small laptops and tablets: no spare margin beside the content, so keep Instagram clear of the screen edge */
+@media (min-width:861px) and (max-width:1200px){.pc-end-in{padding-left:32px}.pc-end .pc-orb-1{left:-8px}.pc-end .pc-orb-6{left:425px}}
+@media (max-width:860px){.pc-end-in{grid-template-columns:minmax(0,1fr);padding:56px 16px 40px;gap:36px}.pc-end-brand{align-items:center;text-align:center;padding:64px 8px 4px}.pc-end .pc-orb{width:44px;height:44px}.pc-end .pc-orb-1{left:calc(50% - 175px);top:117px}.pc-end .pc-orb-3{left:calc(50% - 96px);top:0}.pc-end .pc-orb-4{left:calc(50% + 52px);top:0}.pc-end .pc-orb-6{left:calc(50% + 131px);top:117px}.pc-end-info{align-items:center;text-align:center;padding:28px 0 0;border-left:0;border-top:1px solid rgba(21,17,19,.16)}.pc-end-tag{align-items:center;letter-spacing:0.24em}.pc-end-svc{justify-content:center}.pc-end-base{justify-content:center;text-align:center}}
+@media (max-width:380px){.pc-end .pc-orb{width:34px;height:34px}.pc-end .pc-orb-1{left:calc(50% - 125px);top:24px}.pc-end .pc-orb-3{left:calc(50% - 53px);top:4px}.pc-end .pc-orb-4{left:calc(50% + 19px);top:4px}.pc-end .pc-orb-6{left:calc(50% + 91px);top:24px}}
 /* END:END */
 /* SERVICES:START */
 .pc-sv{position:relative;padding:96px 16px 112px;--sv-ease:cubic-bezier(0.23,1,0.32,1)}
