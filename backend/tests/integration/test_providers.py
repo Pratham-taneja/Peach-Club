@@ -12,7 +12,12 @@ from app.modules.social.providers.base import Platform
 from app.modules.social.providers.http import create_http_client
 from tests.conftest import make_settings, production_settings
 
-INSTAGRAM = {"ig_app_id": "1", "ig_app_secret": "s", "ig_redirect_uri": "https://api.example/ig"}
+INSTAGRAM = {
+    "ig_app_id": "1",
+    "ig_app_secret": "s",
+    "ig_config_id": "2",
+    "ig_redirect_uri": "https://api.example/ig",
+}
 YOUTUBE = {"google_client_id": "1", "google_client_secret": "s", "google_redirect_uri": "https://api.example/yt"}
 
 
@@ -67,6 +72,14 @@ def test_a_half_configured_platform_is_reported_but_does_not_stop_development(
     output = capsys.readouterr().out
     assert "platform_partly_configured" in output
     assert "IG_APP_SECRET" in output
+    assert "IG_CONFIG_ID" in output
+
+
+def test_instagram_without_its_configuration_id_is_off() -> None:
+    settings = make_settings(**{key: value for key, value in INSTAGRAM.items() if key != "ig_config_id"})
+    assert not settings.instagram_configured  # so /auth/providers doesn't offer a button that can't work
+    with TestClient(app := create_app(settings)):
+        assert app.state.providers == {}
 
 
 def test_an_unused_platform_is_not_reported(capsys: pytest.CaptureFixture[str]) -> None:

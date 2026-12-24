@@ -99,7 +99,7 @@ peachclub-api/
 │   │       └── metrics.py         # pure functions: mean/median/ER/percentages
 │   └── workers/
 │       ├── main.py                # ARQ WorkerSettings, cron jobs
-│       └── tasks.py               # sync_account, refresh_expiring_tokens, sync_all_due
+│       └── tasks.py               # sync_account, sync_all_due
 ├── migrations/                    # Alembic (env.py configured for async + app metadata)
 ├── tests/
 │   ├── conftest.py
@@ -139,7 +139,7 @@ All timestamps are `timestamptz` and stored in UTC.
 | id | uuid pk | |
 | creator_id | uuid fk → creators, on delete cascade | indexed |
 | platform | text not null | check in (`instagram`, `youtube`) |
-| platform_user_id | text not null | IG `user_id` / YT channel id |
+| platform_user_id | text not null | IG account id / YT channel id |
 | username, display_name, avatar_url | text null | |
 | access_token_enc | text not null | **always encrypted** (section 8.3) |
 | refresh_token_enc | text null | YouTube only |
@@ -375,31 +375,44 @@ class SocialProvider(Protocol):
     def authorize_url(self, state: str) -> str: ...
     async def exchange_code(self, code: str) -> TokenSet: ...
     async def refresh(self, token_set: TokenSet) -> TokenSet: ...
-    async def fetch_profile(self, access_token: str) -> Profile: ...
+    async def list_accounts(self, access_token: str) -> list[Account]: ...
+    async def fetch_profile(self, access_token: str, account_id: str) -> Profile: ...
     async def fetch_content_stats(self, access_token: str, profile: Profile) -> ContentStats: ...
     async def fetch_demographics(self, access_token: str, profile: Profile) -> list[DemographicSet]: ...
 ```
 
 Use one shared `httpx.AsyncClient` (timeout 15s, 2 retries with backoff on 5xx/429 only).
 Map errors to a `ProviderError(auth_error: bool)`:
-- Instagram: `auth_error=True` for HTTP 401 or Meta error code `190`.
+- Instagram: `auth_error=True` for HTTP 401 or Meta error code `190`, or when the account's profile is no longer visible
+  to the token (code `100`, subcode `33`).
 - Google: `auth_error=True` for HTTP 401 or `invalid_grant`.
 
-### 10.1 Instagram: "Instagram API with Instagram Login" (Professional accounts only)
-- Scopes: `instagram_business_basic`, `instagram_business_manage_insights`.
-- Authorize: `https://www.instagram.com/oauth/authorize?client_id&redirect_uri&response_type=code&scope=<comma-separated>&state`
-- Exchange code: `POST https://api.instagram.com/oauth/access_token` (form: `client_id, client_secret,
-  grant_type=authorization_code, redirect_uri, code`). **Strip a trailing `#_` from the code.** The response may be
-  `{"data":[{...}]}` or flat; handle both. It returns a short-lived `access_token`, `user_id`, and `permissions`
-  (a comma-separated string or a list).
-- Long-lived token (60 days): `GET https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret&access_token`
-- Refresh: `GET https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token`.
-  Only allowed if the token is **>24h old** and not expired. Refresh when **<10 days** remain.
-- Base for data calls: `https://graph.instagram.com/{IG_GRAPH_VERSION}` (default `v25.0`, configurable).
-- **Profile:** `GET /me?fields=user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count`
-  → `platform_user_id = user_id`.
+### 10.1 Instagram: "Instagram API with Unified Login" (Professional accounts only)
+
+> Changed 2026-12-24. Meta no longer lets new apps use "Instagram API with Instagram Login". Unified login is
+> Facebook Login for Business with a saved **configuration** (`config_id`). Decisions: `PLAN.md` section 11,
+> "Unified login".
+
+- **Configuration** (Meta App Dashboard > Facebook Login for Business > Configurations): token type *System-user access
+  token*, expiry *Never*, asset *Instagram accounts* only, permissions `instagram_basic` and
+  `instagram_manage_insights` only. The creator needs a Meta business portfolio that holds the Instagram account.
+- **App id and secret:** the *Meta* app's (App settings > Basic).
+- **Authorize:** `https://www.facebook.com/{IG_GRAPH_VERSION}/dialog/oauth?client_id&config_id&redirect_uri&response_type=code&prompt=login&state`.
+  No `scope`. `prompt=login` makes Meta always offer both Instagram and Facebook.
+- **Exchange code:** `POST https://graph.facebook.com/{IG_GRAPH_VERSION}/oauth/access_token` (form: `client_id,
+  client_secret, redirect_uri, code`), never repeated. Returns `access_token`; `expires_in` is missing when the token
+  never expires, so `token_expires_at` is null. Granted permissions aren't listed.
+- **No refresh.** Renewing would need `business_management`, which is far more access than we want. If a token expires
+  or stops working, the creator reconnects.
+- Base for data calls: `https://graph.facebook.com/{IG_GRAPH_VERSION}` (default `v27.0`, configurable). Send the token
+  as `Authorization: Bearer`, plus `appsecret_proof = HMAC-SHA256(token, app secret)` in hex.
+- **Accounts:** `GET /me/assigned_instagram_accounts?fields=id,username` (paged). `/me` is *not* the Instagram account.
+  One sign-in can share several accounts with one token; the creator then picks one (M5). None → an error of its own.
+- **Profile:** `GET /{user_id}?fields=id,username,name,profile_picture_url,followers_count,media_count`
+  → `platform_user_id = id` (the same number the old login called `user_id`). There is no `account_type`: personal
+  accounts can't be shared, so a shared account is a Professional one.
 - **Content stats:**
-  - `GET /me/media?fields=id,media_type,media_product_type,timestamp,like_count,comments_count,permalink&limit=30`
+  - `GET /{user_id}/media?fields=id,media_type,media_product_type,timestamp,like_count,comments_count,permalink&limit=30`
   - Skip posts newer than 24h. Take the latest 12.
   - Per post: `GET /{media_id}/insights?metric=views,reach,saved,shares,total_interactions`.
     **If that call fails (not an auth error), retry with `metric=reach,saved,total_interactions`.** If that also
@@ -474,7 +487,8 @@ Map errors to a `ProviderError(auth_error: bool)`:
      retried by ARQ (max 3, with backoff).
 - `sync_all_due()` (cron, hourly): queue `sync_account` for active accounts whose `last_synced_at` is >24h ago.
   Spread them out (jitter) so we stay under the platforms' rate limits.
-- `refresh_expiring_tokens()` (cron, daily): Instagram tokens with <10 days left and >24h old.
+- ~~`refresh_expiring_tokens()`~~: not needed since Unified login (section 10.1). Instagram tokens don't expire, and Google's
+  are refreshed when used.
 - Use an ARQ job id like `sync:{account_id}` so the same account is never queued twice at once.
 
 ---
@@ -532,11 +546,12 @@ TOKEN_ENC_ACTIVE_KEY_ID=k1
 KMS_KEY_ID=
 TOKEN_DATA_KEYS_ENCRYPTED=
 
-# Instagram (Meta App Dashboard > Instagram > API setup with Instagram login)
-IG_APP_ID=
-IG_APP_SECRET=
+# Instagram (Meta App Dashboard > Use cases > Instagram API > API setup with Unified login)
+IG_APP_ID=                           # App settings > Basic > App ID (the Meta app's)
+IG_APP_SECRET=                       # App settings > Basic > App secret
+IG_CONFIG_ID=                        # Facebook Login for Business > Configurations. Not a secret
 IG_REDIRECT_URI=https://<tunnel>/api/v1/auth/instagram/callback   # Meta requires HTTPS; use a tunnel in dev
-IG_GRAPH_VERSION=v25.0
+IG_GRAPH_VERSION=v27.0
 
 # YouTube (Google Cloud > OAuth client "Web application")
 GOOGLE_CLIENT_ID=

@@ -13,7 +13,7 @@ import pytest
 import respx
 
 from app.core.circuit_breaker import CircuitBreakers
-from app.modules.social.providers.base import ErrorKind, Profile, ProviderError, TokenSet
+from app.modules.social.providers.base import Account, ErrorKind, Profile, ProviderError, TokenSet
 from app.modules.social.providers.http import ProviderHttp, create_http_client
 from app.modules.social.providers.youtube import YouTubeProvider
 from tests.provider_support import NOW, fixture, no_sleep
@@ -22,7 +22,8 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://www.googleapis.com/youtube/v3"
 REPORTS = "https://youtubeanalytics.googleapis.com/v2/reports"
 SCOPES = "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly"
-PROFILE = Profile("UCfakeChannel01", followers=84_500, uploads_playlist_id="UUfakeChannel01")
+CHANNEL = "UCfakeChannel01"
+PROFILE = Profile(CHANNEL, followers=84_500, uploads_playlist_id="UUfakeChannel01")
 
 
 @pytest.fixture
@@ -152,7 +153,7 @@ def test_needs_refresh_two_minutes_before_expiry(provider: YouTubeProvider, seco
 @respx.mock
 async def test_profile(provider: YouTubeProvider) -> None:
     route = respx.get(f"{API}/channels").respond(json=fixture("youtube/channels"))
-    assert await provider.fetch_profile("tok") == Profile(
+    assert await provider.fetch_profile("tok", CHANNEL) == Profile(
         platform_user_id="UCfakeChannel01",
         username="@fakecreator",
         display_name="Fake Creator",
@@ -171,7 +172,7 @@ async def test_hidden_subscribers_are_unknown_even_if_google_sends_the_number(pr
     body = fixture("youtube/channels")
     body["items"][0]["statistics"]["hiddenSubscriberCount"] = True
     respx.get(f"{API}/channels").respond(json=body)
-    assert (await provider.fetch_profile("tok")).followers is None
+    assert (await provider.fetch_profile("tok", CHANNEL)).followers is None
 
 
 @respx.mock
@@ -186,8 +187,8 @@ async def test_hidden_subscribers_are_unknown_even_if_google_sends_the_number(pr
 async def test_google_account_without_a_channel(provider: YouTubeProvider, response: httpx.Response) -> None:
     respx.get(f"{API}/channels").mock(return_value=response)
     with pytest.raises(ProviderError) as caught:
-        await provider.fetch_profile("tok")
-    assert caught.value.kind is ErrorKind.NO_CHANNEL
+        await provider.fetch_profile("tok", CHANNEL)
+    assert caught.value.kind is ErrorKind.NO_ACCOUNT
     assert not caught.value.auth_error
 
 
@@ -206,7 +207,7 @@ async def test_google_account_without_a_channel(provider: YouTubeProvider, respo
 async def test_api_errors(provider: YouTubeProvider, status: int, reason: str, kind: ErrorKind) -> None:
     respx.get(f"{API}/channels").mock(return_value=google_error(status, reason))
     with pytest.raises(ProviderError) as caught:
-        await provider.fetch_profile("tok")
+        await provider.fetch_profile("tok", CHANNEL)
     assert (caught.value.kind, caught.value.reason) == (kind, reason)
 
 
@@ -352,7 +353,7 @@ async def test_an_analytics_outage_does_not_block_sign_in(provider: YouTubeProvi
         await provider.fetch_demographics("tok", PROFILE)
     assert route.call_count == 15  # five failing requests of three attempts each, then the analytics breaker is open
     respx.get(f"{API}/channels").respond(json=fixture("youtube/channels"))
-    assert (await provider.fetch_profile("tok")).followers == 84_500
+    assert (await provider.fetch_profile("tok", CHANNEL)).followers == 84_500
 
 
 # --- Found by the Gemini Helium review --------------------------------------------------------------------------
@@ -363,11 +364,11 @@ async def test_used_up_data_quota_does_not_block_token_refresh(provider: YouTube
     respx.get(f"{API}/channels").mock(return_value=google_error(403, "quotaExceeded"))
     for _ in range(6):
         with pytest.raises(ProviderError):
-            await provider.fetch_profile("tok")
+            await provider.fetch_profile("tok", CHANNEL)
     respx.post(TOKEN_URL).respond(json={"access_token": "new", "expires_in": 3599})
     assert (await provider.refresh(token_set())).access_token == "new"
     with pytest.raises(ProviderError) as caught:  # and that success must not reopen the exhausted data API
-        await provider.fetch_profile("tok")
+        await provider.fetch_profile("tok", CHANNEL)
     assert caught.value.reason == "circuit_open"
 
 
@@ -412,3 +413,24 @@ async def test_report_rows_without_a_name_are_dropped(provider: YouTubeProvider,
     reports(httpx.Response(403), httpx.Response(200, json={"rows": [[name, 50], ["US", 10]]}))
     data = (await provider.fetch_demographics("tok", PROFILE))[0].data
     assert data == [{"key": "US", "value": 10, "pct": 100.0}]
+
+
+@respx.mock
+async def test_list_accounts_brings_the_profile_so_sign_in_asks_once(provider: YouTubeProvider) -> None:
+    route = respx.get(f"{API}/channels").respond(json=fixture("youtube/channels"))
+    accounts = await provider.list_accounts("tok")
+    assert route.call_count == 1
+    profile = await provider.fetch_profile("tok", CHANNEL)
+    assert accounts == [Account(CHANNEL, profile.username, profile)]
+
+
+@respx.mock
+async def test_another_channel_never_overwrites_this_one(provider: YouTubeProvider) -> None:
+    respx.get(f"{API}/channels").respond(json=fixture("youtube/channels"))
+    with pytest.raises(ProviderError) as caught:
+        await provider.fetch_profile("tok", "UCsomeoneElse")
+    assert caught.value.auth_error
+
+
+def test_a_token_without_an_expiry_is_refreshed(provider: YouTubeProvider) -> None:
+    assert provider.needs_refresh(token_set(expires_at=None))

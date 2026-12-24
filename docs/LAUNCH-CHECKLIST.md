@@ -61,12 +61,16 @@ These take weeks, so start them now. The final review step needs a working sign-
 
 ### Meta (Instagram) (You)
 - [x] Meta domain verification: `peachclub.live` verified with a DNS TXT record at Hostinger (2026-12-23). Keep that record. This is separate from Business Verification below.
-- [ ] Meta for Developers: create the app (Instagram API with Instagram Login).
+- [x] (owner, 2026-12-24) Meta for Developers: app "Peach Club" created, with the use case "Manage messaging & content on Instagram".
+- [ ] Create the login configuration: Facebook Login for Business → Configurations. System-user access token, never expires, Instagram accounts only, `instagram_basic` + `instagram_manage_insights` only. Then choose it under "API setup with Unified login".
+- [ ] Put `IG_APP_ID` and `IG_APP_SECRET` (App settings → Basic) and `IG_CONFIG_ID` in `backend/.env`. Never in chat or GitHub.
+- [ ] App settings → Advanced: switch on "Require App Secret" (the backend already sends the proof).
 - [ ] Meta **Business Verification**. This usually needs business documents, so start early.
 - [ ] App settings: privacy URL, terms URL. Use `https://peachclub.live/data-deletion` as the "data deletion instructions URL" for now; the automatic callback comes in M6.
 - [ ] Redirect URI: `https://api.peachclub.live/api/v1/auth/instagram/callback`.
-- [ ] Add test Instagram accounts (Professional accounts) as testers.
-- [ ] Later (after Phase 2): screencast + App Review for the insights permissions.
+- [ ] Add a tester: a person with a role on the app and full control of a business portfolio **other than** "Peach Club" that holds a Professional Instagram account.
+- [ ] Become a Tech Provider (needed because we read other businesses' accounts).
+- [ ] Later (after Phase 2): screencast + App Review (advanced access) for `instagram_basic`, `instagram_manage_insights` and `public_profile`.
 
 ---
 

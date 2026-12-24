@@ -21,6 +21,7 @@ from app.modules.social.metrics import (
     with_percentages,
 )
 from app.modules.social.providers.base import (
+    Account,
     ContentStats,
     DemographicSet,
     ErrorKind,
@@ -55,7 +56,7 @@ ANALYTICS_DAYS = 90
 ANALYTICS_LAG = timedelta(days=3)  # the newest days are still incomplete
 
 _REASONS = {
-    "youtubeSignupRequired": ErrorKind.NO_CHANNEL,
+    "youtubeSignupRequired": ErrorKind.NO_ACCOUNT,
     "quotaExceeded": ErrorKind.QUOTA_EXHAUSTED,
     "dailyLimitExceeded": ErrorKind.QUOTA_EXHAUSTED,
     "rateLimitExceeded": ErrorKind.RATE_LIMITED,
@@ -143,7 +144,7 @@ class YouTubeProvider:
         return tokens
 
     def needs_refresh(self, token_set: TokenSet) -> bool:
-        return token_set.expires_at - self._now() < REFRESH_BEFORE
+        return token_set.expires_at is None or token_set.expires_at - self._now() < REFRESH_BEFORE
 
     async def refresh(self, token_set: TokenSet) -> TokenSet:
         if token_set.refresh_token is None:
@@ -169,11 +170,22 @@ class YouTubeProvider:
 
     # --- Data ---------------------------------------------------------------------------------------------------
 
-    async def fetch_profile(self, access_token: str) -> Profile:
+    async def list_accounts(self, access_token: str) -> list[Account]:
+        """Always one: the creator picks a channel on Google's own page, and the token works only for that one."""
+        profile = await self._read_channel(access_token)
+        return [Account(profile.platform_user_id, profile.username, profile)]
+
+    async def fetch_profile(self, access_token: str, account_id: str) -> Profile:
+        profile = await self._read_channel(access_token)
+        if profile.platform_user_id != account_id:  # never save one channel's numbers under another
+            raise ProviderError(self.platform, ErrorKind.AUTH, reason="different_channel")
+        return profile
+
+    async def _read_channel(self, access_token: str) -> Profile:
         body = await self._data("channels", access_token, part="snippet,statistics,contentDetails", mine="true")
         channels = as_list(body.get("items"))
         if not channels:
-            raise ProviderError(self.platform, ErrorKind.NO_CHANNEL)
+            raise ProviderError(self.platform, ErrorKind.NO_ACCOUNT)
         channel = as_dict(channels[0])
         snippet, statistics = as_dict(channel.get("snippet")), as_dict(channel.get("statistics"))
         thumbnails = as_dict(snippet.get("thumbnails"))

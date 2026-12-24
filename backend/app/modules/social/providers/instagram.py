@@ -1,12 +1,18 @@
-"""Instagram: "Instagram API with Instagram Login", Professional accounts only (spec section 10.1).
+"""Instagram: "Instagram API with Unified Login", Professional accounts only (spec section 10.1).
 
-Data calls send the token in the ``Authorization`` header. Only Meta's two token endpoints need it in the URL.
-Numbers are organic only (Meta leaves ads out) and can lag up to 48 hours.
+- The creator signs in on facebook.com with Instagram or Facebook. A configuration in Meta's dashboard
+  (``config_id``) says which permissions and accounts to ask for, so there is no ``scope`` here.
+- The token belongs to the creator's business portfolio, covers every account shared, and doesn't expire. ``/me`` is
+  therefore not the Instagram account: calls name the account's id, from ``list_accounts``.
+- Data calls send the token in the ``Authorization`` header, plus a proof made with our app secret.
+- Numbers are organic only (Meta leaves ads out) and can lag up to 48 hours.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -16,6 +22,7 @@ from urllib.parse import quote, urlencode
 
 from app.modules.social.metrics import InstagramPost, latest_eligible, summarize_instagram, with_percentages
 from app.modules.social.providers.base import (
+    Account,
     ContentStats,
     DemographicSet,
     ErrorKind,
@@ -35,12 +42,11 @@ from app.modules.social.providers.base import (
 from app.modules.social.providers.demographics import collect_demographics
 from app.modules.social.providers.http import ProviderHttp, Service, classify_status
 
-AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize"
-CODE_URL = "https://api.instagram.com/oauth/access_token"
-GRAPH = "https://graph.instagram.com"
+LOGIN = "https://www.facebook.com"
+GRAPH = "https://graph.facebook.com"
 
-REFRESH_BEFORE = timedelta(days=10)
-MIN_TOKEN_AGE = timedelta(hours=24)  # Meta refuses to refresh a younger token
+ACCOUNTS_PAGE = 100
+MAX_ACCOUNT_PAGES = 10
 MIN_POST_AGE = timedelta(hours=24)
 MAX_POSTS = 12
 MEDIA_PAGE = 30
@@ -49,7 +55,7 @@ PARALLEL_POSTS = 4
 # doesn't refuse. Beyond that the rest would be misleading, so the sync fails and the last good snapshot stays.
 MAX_BROKEN_POSTS = 2
 
-PROFILE_FIELDS = "user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count"
+PROFILE_FIELDS = "id,username,name,profile_picture_url,followers_count,media_count"
 MEDIA_FIELDS = "id,media_type,media_product_type,timestamp,like_count,comments_count,permalink"
 POST_METRICS = "views,reach,saved,shares,total_interactions"
 FALLBACK_POST_METRICS = "reach,saved,total_interactions"  # some post types refuse views or shares
@@ -57,13 +63,18 @@ AUDIENCES = {"follower_demographics": "followers", "engaged_audience_demographic
 BREAKDOWNS = ("country", "city", "age", "gender")  # country first: cities need its total
 
 _USER_RATE_LIMITS = frozenset({17, 32, 613, *range(80000, 80015)})
+WRONG_REDIRECT_SUBCODE = 36008
+NOT_VISIBLE = "meta_100_33"  # "Object does not exist, cannot be loaded due to missing permissions, ..."
 
 
 def _classify(status: int, body: Mapping[str, Any]) -> tuple[ErrorKind, str | None]:
     """Meta reports what went wrong in ``error.code``; the HTTP status is often just 400."""
     error = as_dict(body.get("error"))
     code = as_count(error.get("code"))
-    reason = None if code is None else f"meta_{code}"
+    subcode = as_count(error.get("error_subcode"))
+    reason = None if code is None else f"meta_{code}" if subcode is None else f"meta_{code}_{subcode}"
+    if "appsecret_proof" in str(error.get("message")):
+        return ErrorKind.MISCONFIGURED, "wrong_app_secret"
     if code == 190:
         return ErrorKind.AUTH, reason
     if code == 4:  # the limit of our whole app
@@ -72,13 +83,24 @@ def _classify(status: int, body: Mapping[str, Any]) -> tuple[ErrorKind, str | No
         return ErrorKind.RATE_LIMITED, reason
     if code == 2 or error.get("is_transient") is True:
         return ErrorKind.UNAVAILABLE, reason
-    if body.get("error_message") == "Invalid platform app":  # sign-in endpoint: our app id is wrong
-        return ErrorKind.MISCONFIGURED, "invalid_platform_app"
     return classify_status(status, body)[0], reason
 
 
+def _classify_exchange(status: int, body: Mapping[str, Any]) -> tuple[ErrorKind, str | None]:
+    """Exchanging a code also fails when our own settings are wrong. That isn't the creator's doing."""
+    kind, reason = _classify(status, body)
+    error = as_dict(body.get("error"))
+    ours = (
+        as_count(error.get("code")) == 101  # wrong app id
+        or error.get("error_subcode") == WRONG_REDIRECT_SUBCODE
+        or "client secret" in str(error.get("message"))
+    )
+    return (ErrorKind.MISCONFIGURED if ours and kind is not ErrorKind.UNAVAILABLE else kind), reason
+
+
 _INSTAGRAM = Service(Platform.INSTAGRAM, "instagram", _classify)
-_TOKENS = Service(Platform.INSTAGRAM, "instagram_oauth", _classify)  # its own breaker: data trouble can't block these
+# Its own breaker: trouble with data calls can't block these.
+_TOKENS = Service(Platform.INSTAGRAM, "instagram_oauth", _classify_exchange)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +114,8 @@ class _Media:
 
 class InstagramProvider:
     platform = Platform.INSTAGRAM
-    required_scopes: tuple[str, ...] = ("instagram_business_basic", "instagram_business_manage_insights")
+    # What the configuration in Meta's dashboard must ask for, and nothing more (privacy policy, sections 1 and 3).
+    required_scopes: tuple[str, ...] = ("instagram_basic", "instagram_manage_insights")
 
     def __init__(
         self,
@@ -100,6 +123,7 @@ class InstagramProvider:
         *,
         app_id: str,
         app_secret: str,
+        config_id: str,
         redirect_uri: str,
         graph_version: str,
         now: Callable[[], datetime] = utc_now,
@@ -107,7 +131,9 @@ class InstagramProvider:
         self._http = http
         self._app_id = app_id
         self._app_secret = app_secret
+        self._config_id = config_id
         self._redirect_uri = redirect_uri
+        self._login_url = f"{LOGIN}/{graph_version}/dialog/oauth"
         self._base = f"{GRAPH}/{graph_version}"
         self._now = now
 
@@ -116,65 +142,84 @@ class InstagramProvider:
     def authorize_url(self, state: str) -> str:
         query = {
             "client_id": self._app_id,
+            "config_id": self._config_id,
             "redirect_uri": self._redirect_uri,
             "response_type": "code",
-            "scope": ",".join(self.required_scopes),
+            "prompt": "login",  # else someone logged in to Facebook never sees the Instagram option
             "state": state,
         }
-        return f"{AUTHORIZE_URL}?{urlencode(query)}"
+        return f"{self._login_url}?{urlencode(query)}"
 
     async def exchange_code(self, code: str) -> TokenSet:
-        """Code -> 1-hour token -> 60-day token. Only the last one is returned."""
+        # Meta's examples put these in the address, where they could end up in logs. It reads the body just as well.
         form = {
             "client_id": self._app_id,
             "client_secret": self._app_secret,
-            "grant_type": "authorization_code",
             "redirect_uri": self._redirect_uri,
-            "code": code.removesuffix("#_"),  # Instagram appends this to the redirect; it isn't part of the code
+            "code": code,
         }
+        now = self._now()
         # A code works only once, so this call is never repeated.
-        body = _unwrap(await self._http.request(_TOKENS, "POST", CODE_URL, form=form, retry=False))
-        short_lived = require_text(self.platform, body, "access_token")
-        params = {"grant_type": "ig_exchange_token", "client_secret": self._app_secret, "access_token": short_lived}
-        return await self._long_lived("access_token", params, scopes=_scopes(body.get("permissions")))
-
-    def needs_refresh(self, token_set: TokenSet) -> bool:
-        now = self._now()
-        old_enough = token_set.refreshed_at is None or now - token_set.refreshed_at > MIN_TOKEN_AGE
-        return old_enough and token_set.expires_at - now < REFRESH_BEFORE
-
-    async def refresh(self, token_set: TokenSet) -> TokenSet:
-        if token_set.expires_at <= self._now():
-            raise ProviderError(self.platform, ErrorKind.AUTH, reason="token_expired")  # can't be refreshed any more
-        params = {"grant_type": "ig_refresh_token", "access_token": token_set.access_token}
-        return await self._long_lived("refresh_access_token", params, scopes=token_set.scopes)
-
-    async def _long_lived(self, path: str, params: dict[str, str], *, scopes: tuple[str, ...] | None) -> TokenSet:
-        now = self._now()
-        body = await self._http.request(_TOKENS, "GET", f"{GRAPH}/{path}", params=params)
+        body = await self._http.request(_TOKENS, "POST", f"{self._base}/oauth/access_token", form=form, retry=False)
         return TokenSet(
             access_token=require_text(self.platform, body, "access_token"),
-            expires_at=read_expiry(self.platform, body, now),
+            # Our configuration says "never", which Meta reports by leaving this out.
+            expires_at=read_expiry(self.platform, body, now) if body.get("expires_in") else None,
             refreshed_at=now,
-            scopes=scopes,
-        )
+        )  # no scopes: Meta doesn't list them. The creator grants all of the configuration's or none.
+
+    def needs_refresh(self, token_set: TokenSet) -> bool:
+        """Only once it has expired, which happens if the configuration in Meta's dashboard sets an expiry."""
+        return token_set.expires_at is not None and token_set.expires_at <= self._now()
+
+    async def refresh(self, token_set: TokenSet) -> TokenSet:
+        # Meta can renew these, but only for apps that may also manage the creator's whole business portfolio
+        # (business_management). We don't ask for that: the creator reconnects instead.
+        raise ProviderError(self.platform, ErrorKind.AUTH, reason="token_expired")
 
     # --- Data ---------------------------------------------------------------------------------------------------
 
-    async def fetch_profile(self, access_token: str) -> Profile:
-        me = _unwrap(await self._get("me", access_token, fields=PROFILE_FIELDS))
+    async def list_accounts(self, access_token: str) -> list[Account]:
+        found: dict[str, Account] = {}
+        page = {"fields": "id,username", "limit": str(ACCOUNTS_PAGE)}
+        for _ in range(MAX_ACCOUNT_PAGES):
+            body = await self._get("me/assigned_instagram_accounts", access_token, **page)
+            for item in map(as_dict, as_list(body.get("data"))):
+                account_id = as_text(item.get("id"))
+                if account_id is not None and account_id.isdigit():
+                    found[account_id] = Account(account_id, as_text(item.get("username")))
+            paging = as_dict(body.get("paging"))
+            after = as_text(as_dict(paging.get("cursors")).get("after"))
+            if after is None or not paging.get("next"):  # Meta's "next" address holds the token: use the cursor
+                break
+            page["after"] = after
+        if not found:
+            raise ProviderError(self.platform, ErrorKind.NO_ACCOUNT)
+        return list(found.values())
+
+    async def fetch_profile(self, access_token: str, account_id: str) -> Profile:
+        try:
+            body = await self._get(quote(account_id, safe=""), access_token, fields=PROFILE_FIELDS)
+        except ProviderError as error:
+            if error.reason != NOT_VISIBLE:
+                raise
+            # The token works but no longer covers this account, so only connecting again helps.
+            raise ProviderError(
+                self.platform, ErrorKind.AUTH, status_code=error.status_code, reason=NOT_VISIBLE
+            ) from None
+        require_text(self.platform, body, "id")  # always sent: without it this isn't a profile
         return Profile(
-            platform_user_id=require_text(self.platform, me, "user_id"),  # "id" is only valid within our app
-            username=as_text(me.get("username")),
-            display_name=as_text(me.get("name")),
-            avatar_url=as_text(me.get("profile_picture_url")),
-            followers=as_count(me.get("followers_count")),
-            content_count=as_count(me.get("media_count")),
-            account_type=as_text(me.get("account_type")),
+            platform_user_id=account_id,
+            username=as_text(body.get("username")),
+            display_name=as_text(body.get("name")),
+            avatar_url=as_text(body.get("profile_picture_url")),
+            followers=as_count(body.get("followers_count")),
+            content_count=as_count(body.get("media_count")),
         )
 
     async def fetch_content_stats(self, access_token: str, profile: Profile) -> ContentStats:
-        body = await self._get("me/media", access_token, fields=MEDIA_FIELDS, limit=str(MEDIA_PAGE))
+        account = quote(profile.platform_user_id, safe="")
+        body = await self._get(f"{account}/media", access_token, fields=MEDIA_FIELDS, limit=str(MEDIA_PAGE))
         media = [entry for item in as_list(body.get("data")) if (entry := _read_media(as_dict(item)))]
         chosen = latest_eligible(media, now=self._now(), min_age=MIN_POST_AGE, limit=MAX_POSTS)
         posts = await self._read_posts(access_token, chosen)
@@ -278,20 +323,10 @@ class InstagramProvider:
         return [DemographicSet(AUDIENCES[metric], breakdown, with_percentages(rows, total=total))]
 
     async def _get(self, path: str, access_token: str, **params: str) -> dict[str, Any]:
-        return await self._http.request(_INSTAGRAM, "GET", f"{self._base}/{path}", params=params, token=access_token)
-
-
-def _unwrap(body: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Some answers come as ``{"data": [{...}]}``, others as the plain object."""
-    data = as_list(body.get("data"))
-    return as_dict(data[0]) if data else body
-
-
-def _scopes(permissions: object) -> tuple[str, ...] | None:
-    if not isinstance(permissions, str | list):
-        return None  # Instagram didn't say
-    names = permissions.split(",") if isinstance(permissions, str) else permissions
-    return tuple(name.strip() for name in names if isinstance(name, str) and name.strip())
+        # With "Require App Secret" switched on in Meta's dashboard, a stolen token is useless without our secret.
+        proof = hmac.new(self._app_secret.encode(), access_token.encode(), hashlib.sha256).hexdigest()
+        signed = params | {"appsecret_proof": proof}
+        return await self._http.request(_INSTAGRAM, "GET", f"{self._base}/{path}", params=signed, token=access_token)
 
 
 def _read_media(item: Mapping[str, Any]) -> _Media | None:

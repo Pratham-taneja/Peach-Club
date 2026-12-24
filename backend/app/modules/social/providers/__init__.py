@@ -30,11 +30,12 @@ def build_providers(settings: Settings, connect: Callable[[], ProviderHttp]) -> 
     for platform, missing in settings.partly_configured_platforms().items():
         log.warning("platform_partly_configured", platform=platform, missing=missing)
     providers: dict[Platform, SocialProvider] = {}
-    if settings.ig_app_id and settings.ig_app_secret and settings.ig_redirect_uri:
+    if settings.ig_app_id and settings.ig_app_secret and settings.ig_config_id and settings.ig_redirect_uri:
         providers[Platform.INSTAGRAM] = InstagramProvider(
             connect(),
             app_id=settings.ig_app_id,
             app_secret=settings.ig_app_secret.get_secret_value(),
+            config_id=settings.ig_config_id,
             redirect_uri=settings.ig_redirect_uri,
             graph_version=settings.ig_graph_version,
         )

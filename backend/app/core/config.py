@@ -24,7 +24,7 @@ DEFAULT_RESERVED_HANDLES = (
 DEFAULT_LANES = "beauty,fashion,lifestyle,food,tech,fitness,comedy,travel"
 
 _PLATFORM_SETTINGS = {
-    "instagram": ("ig_app_id", "ig_app_secret", "ig_redirect_uri"),
+    "instagram": ("ig_app_id", "ig_app_secret", "ig_config_id", "ig_redirect_uri"),
     "youtube": ("google_client_id", "google_client_secret", "google_redirect_uri"),
 }
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -148,11 +148,12 @@ class Settings(BaseSettings):
     kms_key_id: str | None = None
     token_data_keys_encrypted: SecretStr | None = None
 
-    # --- Instagram -------------------------------------------------------------------------------------------
-    ig_app_id: str | None = None
+    # --- Instagram (Meta's Unified login) --------------------------------------------------------------------
+    ig_app_id: str | None = None  # the *Meta* app's id and secret (App settings > Basic), not "Instagram app ID"
     ig_app_secret: SecretStr | None = None
+    ig_config_id: str | None = None  # which permissions and accounts Meta asks the creator for; not a secret
     ig_redirect_uri: str | None = None
-    ig_graph_version: str = Field(default="v25.0", pattern=r"^v\d+\.\d+$")  # part of every Instagram URL
+    ig_graph_version: str = Field(default="v27.0", pattern=r"^v\d+\.\d+$")  # part of every Instagram URL
 
     # --- YouTube ---------------------------------------------------------------------------------------------
     google_client_id: str | None = None
@@ -302,7 +303,7 @@ class Settings(BaseSettings):
 
     @property
     def instagram_configured(self) -> bool:
-        return bool(self.ig_app_id and self.ig_app_secret and self.ig_redirect_uri)
+        return bool(self.ig_app_id and self.ig_app_secret and self.ig_config_id and self.ig_redirect_uri)
 
     @property
     def youtube_configured(self) -> bool:

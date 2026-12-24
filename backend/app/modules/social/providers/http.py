@@ -1,8 +1,8 @@
 """The one way providers call a platform: timeouts, retries, circuit breaker and safe errors (spec section 10).
 
 - 2 retries with backoff on 5xx and 429 only. Requests that can't be repeated (OAuth codes) pass ``retry=False``.
-- Every failure becomes a :class:`ProviderError`. It and the log line hold short codes only: Instagram's token
-  endpoints put secrets in the URL, so URLs, bodies and httpx exceptions never leave this module.
+- Every failure becomes a :class:`ProviderError`. It and the log line hold short codes only: URLs,
+  bodies and httpx exceptions can carry tokens or creator data, so they never leave this module.
 - Only failures of the platform itself count towards the breaker. One creator's expired token never does.
 """
 
