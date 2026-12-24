@@ -7,10 +7,11 @@ connected accounts and stats sync. Python 3.12, FastAPI, Postgres 16, Redis 7.
 - Plan, decisions, failsafes and review log: [`../docs/PLAN.md`](../docs/PLAN.md)
 - What hosting must provide: [`../docs/hosting-requirements.md`](../docs/hosting-requirements.md)
 
-**Status:** M1 (skeleton), M2 (database) and M3 (security core) are done: config, error format, redacting logs,
-security middleware, health and readiness probes, `GET /api/v1/auth/providers`, the Postgres schema with
-migrations, least-privilege roles, database kill switches, token encryption, Redis sessions, CSRF checks, signed
-OAuth state and rate limiting. Providers, OAuth endpoints and workers arrive in M4–M6.
+**Status:** M1 (skeleton), M2 (database), M3 (security core) and M4 (providers) are done: config, error format,
+redacting logs, security middleware, health and readiness probes, `GET /api/v1/auth/providers`, the Postgres schema
+with migrations, least-privilege roles, database kill switches, token encryption, Redis sessions, CSRF checks, signed
+OAuth state, rate limiting, and the Instagram and YouTube connectors with stats and a circuit breaker. Nothing calls
+the connectors yet: OAuth endpoints arrive in M5, sync workers in M6.
 
 ## Run locally
 
@@ -86,12 +87,31 @@ CI (`../.github/workflows/backend.yml`) runs all of it, plus `pip-audit` and a D
   Redis outages fall back to per-process counters; the edge WAF is the overall cap.
 - **OAuth state:** `sign_oauth_state` / `verify_oauth_state` (HMAC-SHA256 with `SECRET_KEY`, 10 minutes).
 
+## Providers (M4)
+
+`app.state.providers` maps each *configured* platform to its provider (`app/modules/social/providers/`). Providers
+only call the platform and return plain data; services decide what to store.
+
+- **Errors:** every failure is a `ProviderError`. Check `auth_error` (the creator must reconnect) and `transient`
+  (try later); `kind` has the detail. `misconfigured` means *our* keys or project settings are wrong: alert, and
+  never mark accounts as needing a reconnect. Errors and logs hold short codes only, never URLs, bodies or tokens.
+- **Circuit breaker:** `app/core/circuit_breaker.py`, state in Redis (`pc:cb:*`), in memory while Redis is down.
+  5 failures in a row within 60 s open it for 30 s, then one test call decides. Names: `instagram`, `youtube`,
+  `youtube_analytics`, and `instagram_oauth` / `youtube_oauth` for tokens, so a used-up data quota can't block sign-in.
+  Look for `circuit_opened` in the logs.
+- **Settings:** a platform needs all three of its settings (id, secret, redirect URI). With only some of them it is off:
+  development logs `platform_partly_configured`, production refuses to start. Production also requires https redirects.
+- **Connections:** each platform has its own pool, so one that hangs can't slow the other.
+- **Numbers:** `app/modules/social/metrics.py`, pure functions. Unknown is `None`, never 0. Shorts are a heuristic
+  (180 seconds or less), because YouTube has no official flag.
+- **Tests** use fake responses only (`tests/fixtures/`, respx); nothing calls the internet.
+
 ## Layout
 
 ```
 app/
   main.py            create_app(): middleware, routers, exception handlers, database wiring
-  core/              config, errors, logging, middleware, flags (kill switches), health registry
+  core/              config, errors, logging, middleware, flags (kill switches), circuit breaker, health registry
   db/                declarative base, engine/sessions, credential sources, schema-version gate, model registry
   modules/<name>/    router.py (HTTP) -> service.py (logic) -> schemas.py / models.py
 migrations/          Alembic (async, advisory-locked)

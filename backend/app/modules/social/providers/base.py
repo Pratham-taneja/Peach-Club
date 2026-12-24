@@ -1,0 +1,172 @@
+"""What every social platform provides, and the shared data types (spec section 10).
+
+Providers only talk to the platform and return plain data. They never touch the database, sessions or requests:
+sign-in (M5) and the sync worker (M6) decide what to do with the result.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import Any, Protocol
+
+from app.modules.social.metrics import MetricSummary
+
+
+class Platform(StrEnum):
+    INSTAGRAM = "instagram"
+    YOUTUBE = "youtube"
+
+
+class ErrorKind(StrEnum):
+    AUTH = "auth"  # the creator must reconnect: token expired or revoked
+    NO_CHANNEL = "no_channel"  # the Google account has no YouTube channel
+    REJECTED = "rejected"  # this request was refused; repeating it won't help
+    BAD_RESPONSE = "bad_response"  # the answer lacks something essential
+    MISCONFIGURED = "misconfigured"  # our app's fault, e.g. a wrong client secret: alert, don't blame the creator
+    RATE_LIMITED = "rate_limited"  # too many calls for this creator
+    QUOTA_EXHAUSTED = "quota_exhausted"  # the whole app is out of budget
+    UNAVAILABLE = "unavailable"  # platform down, timed out, or the circuit breaker is open
+
+
+MAX_TOKEN_SECONDS = 366 * 24 * 3600  # Instagram's last 60 days, Google's an hour: more is a broken answer
+_TRANSIENT = frozenset({ErrorKind.RATE_LIMITED, ErrorKind.QUOTA_EXHAUSTED, ErrorKind.UNAVAILABLE})
+
+
+class ProviderError(Exception):
+    """A platform call failed. Safe to log: carries short codes only, never a URL, a token or a response body."""
+
+    def __init__(
+        self,
+        platform: Platform,
+        kind: ErrorKind,
+        *,
+        status_code: int | None = None,
+        reason: str | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(f"{platform.value} {kind.value} (status={status_code}, reason={reason})")
+        self.platform = platform
+        self.kind = kind
+        self.status_code = status_code
+        self.reason = reason
+        self.retry_after = retry_after  # seconds, when known
+
+    @property
+    def auth_error(self) -> bool:
+        """The account needs reconnecting. Never true for our own misconfiguration or an outage."""
+        return self.kind is ErrorKind.AUTH
+
+    @property
+    def transient(self) -> bool:
+        """Worth trying again later."""
+        return self.kind in _TRANSIENT
+
+
+@dataclass(frozen=True, slots=True)
+class TokenSet:
+    """Decrypted tokens, in memory only. ``repr`` hides them so they can't leak into a log or traceback."""
+
+    access_token: str = field(repr=False)
+    expires_at: datetime
+    refresh_token: str | None = field(default=None, repr=False)  # YouTube only
+    refreshed_at: datetime | None = None
+    scopes: tuple[str, ...] | None = None  # None: the platform didn't say; (): it granted nothing
+
+
+@dataclass(frozen=True, slots=True)
+class Profile:
+    platform_user_id: str
+    username: str | None = None
+    display_name: str | None = None
+    avatar_url: str | None = None
+    followers: int | None = None  # None when hidden
+    content_count: int | None = None
+    account_type: str | None = None  # Instagram: BUSINESS, MEDIA_CREATOR, ... (eligibility check, M5)
+    uploads_playlist_id: str | None = None  # YouTube: where the channel's videos are listed
+
+
+@dataclass(frozen=True, slots=True)
+class ContentStats:
+    summary: MetricSummary
+    raw: dict[str, Any]  # allow-listed numbers behind the summary (plan section 6); JSON-ready, never tokens
+
+
+@dataclass(frozen=True, slots=True)
+class DemographicSet:
+    audience: str  # followers, engaged or viewers
+    dimension: str  # age, gender, country, city or age_gender
+    data: list[dict[str, Any]]  # [{"key", "value", "pct"}], largest first
+
+
+class SocialProvider(Protocol):
+    platform: Platform
+    required_scopes: tuple[str, ...]
+
+    def authorize_url(self, state: str) -> str: ...
+    async def exchange_code(self, code: str) -> TokenSet: ...
+    def needs_refresh(self, token_set: TokenSet) -> bool: ...
+    async def refresh(self, token_set: TokenSet) -> TokenSet: ...
+    async def fetch_profile(self, access_token: str) -> Profile: ...
+    async def fetch_content_stats(self, access_token: str, profile: Profile) -> ContentStats: ...
+    async def fetch_demographics(self, access_token: str, profile: Profile) -> list[DemographicSet]: ...
+
+
+# --- Reading untrusted JSON: a missing or oddly typed value becomes None, never an exception -------------------
+
+
+def as_dict(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def as_text(value: object) -> str | None:
+    """Non-empty text. Numbers are accepted because platforms send ids as either."""
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        return None
+    return str(value).strip() or None
+
+
+def as_count(value: object) -> int | None:
+    """A count of zero or more. YouTube sends counts as strings."""
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        return None
+    try:
+        count = int(value)
+    except (ValueError, OverflowError):
+        return None
+    return count if count >= 0 else None
+
+
+def as_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def read_expiry(platform: Platform, body: Mapping[str, Any], now: datetime) -> datetime:
+    """When a token that was just issued expires. Refuses an answer without a usable ``expires_in``."""
+    seconds = as_count(body.get("expires_in"))
+    if not seconds or seconds > MAX_TOKEN_SECONDS:
+        raise ProviderError(platform, ErrorKind.BAD_RESPONSE, reason="bad_expires_in")
+    return now + timedelta(seconds=seconds)
+
+
+def require_text(platform: Platform, body: Mapping[str, Any], key: str) -> str:
+    value = as_text(body.get(key))
+    if value is None:
+        raise ProviderError(platform, ErrorKind.BAD_RESPONSE, reason=f"missing_{key}")
+    return value
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)

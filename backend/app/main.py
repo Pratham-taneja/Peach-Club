@@ -13,6 +13,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from app.core.circuit_breaker import CircuitBreakers
 from app.core.config import Settings, get_settings
 from app.core.crypto import TokenCipher, build_token_cipher
 from app.core.errors import UnhandledErrorMiddleware, register_exception_handlers
@@ -32,6 +33,7 @@ from app.db.schema import SchemaGate
 from app.db.session import Database, app_credentials
 from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
+from app.modules.social.providers import open_providers
 
 API_PREFIX = "/api/v1"
 
@@ -71,7 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.token_cipher_configured:
             app.state.cipher = await build_token_cipher(settings)
         try:
-            yield
+            async with open_providers(settings, CircuitBreakers(redis, circuit)) as app.state.providers:
+                yield
         finally:
             if redis is not None:
                 await redis.aclose()

@@ -1,0 +1,29 @@
+{
+  "kind": "youtubeAnalytics#resultTable",
+  "columnHeaders": [
+    {
+      "name": "country",
+      "columnType": "DIMENSION",
+      "dataType": "STRING"
+    },
+    {
+      "name": "views",
+      "columnType": "METRIC",
+      "dataType": "INTEGER"
+    }
+  ],
+  "rows": [
+    [
+      "IN",
+      7500
+    ],
+    [
+      "US",
+      2000
+    ],
+    [
+      "GB",
+      500
+    ]
+  ]
+}

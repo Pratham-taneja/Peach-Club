@@ -52,14 +52,15 @@ The slowest part is the Google and Meta reviews. Get the site live this week so 
 These take weeks, so start them now. The final review step needs a working sign-in demo (Phase 2).
 
 ### Google (YouTube) (You, with Claude's help on the wording)
-- [ ] Google Search Console: verify you own `peachclub.live` (a DNS TXT record at Hostinger). Google requires this before it accepts the domain.
-- [ ] Google Cloud → OAuth consent screen: app name "peach club.", logo, homepage `https://peachclub.live`, privacy `https://peachclub.live/privacy`, terms `https://peachclub.live/terms`, authorized domain `peachclub.live`.
-- [ ] Scopes: YouTube read-only and YouTube Analytics read-only. These are "sensitive" and need verification.
-- [ ] Redirect URI: `https://api.peachclub.live/api/v1/auth/youtube/callback`.
-- [ ] Add yourself and a few creators as **test users**. Testing works now; tokens expire every 7 days until verified.
+- [x] Google Search Console: `peachclub.live` verified with a DNS TXT record at Hostinger (2026-12-21). Keep that record; deleting it cancels ownership.
+- [x] (owner, 2026-12-23) Google Cloud → OAuth consent screen: app name "peach club.", logo, homepage `https://peachclub.live`, privacy `https://peachclub.live/privacy`, terms `https://peachclub.live/terms`, authorized domain `peachclub.live`.
+- [x] (owner, 2026-12-23) Scopes: YouTube read-only and YouTube Analytics read-only. These are "sensitive" and need verification.
+- [x] Redirect URIs: `https://api.peachclub.live/api/v1/auth/youtube/callback` and the `localhost:8000` one. Checked 2026-12-23: Google accepts both and rejects an unregistered address.
+- [x] (owner, 2026-12-23) Add yourself and a few creators as **test users**. Testing works now; tokens expire every 7 days until verified.
 - [ ] Later (after Phase 2): record the demo video and submit for verification.
 
 ### Meta (Instagram) (You)
+- [x] Meta domain verification: `peachclub.live` verified with a DNS TXT record at Hostinger (2026-12-23). Keep that record. This is separate from Business Verification below.
 - [ ] Meta for Developers: create the app (Instagram API with Instagram Login).
 - [ ] Meta **Business Verification**. This usually needs business documents, so start early.
 - [ ] App settings: privacy URL, terms URL. Use `https://peachclub.live/data-deletion` as the "data deletion instructions URL" for now; the automatic callback comes in M6.
@@ -71,11 +72,12 @@ These take weeks, so start them now. The final review step needs a working sign-
 
 ## Phase 2: Build sign-in (Claude, one milestone at a time)
 
-Done: M1 skeleton, M2 database, M3 security (sessions, CSRF, rate limits), split layout.
+Done: M1 skeleton, M2 database, M3 security (sessions, CSRF, rate limits), split layout, M4 connectors (not yet tried
+with a real creator account: needs the Instagram keys, and M5 for signing in).
 
 | | Milestone | Needed for the review demo? |
 |---|---|---|
-| [ ] | **M4** YouTube and Instagram connectors + metrics (with circuit breaker) | Yes |
+| [x] | **M4** YouTube and Instagram connectors + metrics (with circuit breaker) | Yes |
 | [ ] | **M5** Sign-in flow + creator accounts; the `/login/` page wired to the real API | Yes |
 | [ ] | **M6** Stats endpoints, background sync, Meta webhooks, **7-day deletion** (P1), Meta deletion callback (P5) | Deletion parts yes |
 | [ ] | **M7** Docs, load test, remove the old prototype | Before public launch |
@@ -98,7 +100,7 @@ Done: M1 skeleton, M2 database, M3 security (sessions, CSRF, rate limits), split
 ## Phase 4: Before opening sign-in to everyone
 
 - [ ] Google verification and Meta App Review approved.
-- [ ] Codex reviews owed (Codex is back on 2027-01-13): M2, M3, split layout, public site, and every milestone after.
+- [ ] Reviews owed: M2, M3, split layout, public site. Gemini Helium reviews from M4 on; its weekly allowance fits about four.
 - [ ] Have a lawyer read the privacy policy and terms. They are drafts written from what the code does.
 - [ ] A legal entity name to replace "peach club." as the operator (Meta and Google ask for one).
 - [ ] Monitoring: an uptime check on the site and the API, error alerts to your phone, one tested database restore.

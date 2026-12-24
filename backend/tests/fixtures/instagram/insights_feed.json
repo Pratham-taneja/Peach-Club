@@ -1,0 +1,28 @@
+{
+  "data": [
+    {
+      "name": "reach",
+      "period": "lifetime",
+      "id": "1/insights/reach/lifetime",
+      "total_value": {
+        "value": 5000
+      }
+    },
+    {
+      "name": "saved",
+      "period": "lifetime",
+      "id": "1/insights/saved/lifetime",
+      "total_value": {
+        "value": 60
+      }
+    },
+    {
+      "name": "total_interactions",
+      "period": "lifetime",
+      "id": "1/insights/total_interactions/lifetime",
+      "total_value": {
+        "value": 300
+      }
+    }
+  ]
+}
