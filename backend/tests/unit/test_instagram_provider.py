@@ -1,11 +1,13 @@
-"""Instagram provider against fake Meta responses (spec section 10.1)."""
+"""Instagram provider (Unified login) against fake Meta responses (spec section 10.1)."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 from collections.abc import AsyncIterator, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,16 +16,15 @@ import pytest
 import respx
 
 from app.core.circuit_breaker import CircuitBreakers
-from app.modules.social.providers.base import ErrorKind, Profile, ProviderError, TokenSet
+from app.modules.social.providers.base import Account, ErrorKind, Profile, ProviderError, TokenSet
 from app.modules.social.providers.http import ProviderHttp, create_http_client
 from app.modules.social.providers.instagram import InstagramProvider
 from tests.provider_support import NOW, fixture, no_sleep
 
-CODE_URL = "https://api.instagram.com/oauth/access_token"
-LONG_URL = "https://graph.instagram.com/access_token"
-REFRESH_URL = "https://graph.instagram.com/refresh_access_token"
-API = "https://graph.instagram.com/v25.0"
-SCOPES = ("instagram_business_basic", "instagram_business_manage_insights")
+API = "https://graph.facebook.com/v27.0"
+CODE_URL = f"{API}/oauth/access_token"
+ACCOUNTS_URL = f"{API}/me/assigned_instagram_accounts"
+PROOF = hmac.new(b"app-secret", b"tok", hashlib.sha256).hexdigest()
 USER = "17841400000000001"
 PROFILE = Profile(USER, followers=10_000)
 FULL = "views,reach,saved,shares,total_interactions"
@@ -41,8 +42,9 @@ async def provider() -> AsyncIterator[InstagramProvider]:
             ProviderHttp(client, CircuitBreakers(None), sleep=no_sleep),
             app_id="app-id",
             app_secret="app-secret",
+            config_id="config-id",
             redirect_uri="https://api.example/callback",
-            graph_version="v25.0",
+            graph_version="v27.0",
             now=lambda: NOW,
         )
 
@@ -59,7 +61,7 @@ UNSUPPORTED = meta_error(400, 100)
 
 
 def mock_posts(answer: Answer, media: Any = None) -> respx.Route:
-    respx.get(f"{API}/me/media").respond(json=media or fixture("instagram/media"))
+    respx.get(f"{API}/{USER}/media").respond(json=media or fixture("instagram/media"))
 
     async def insights(request: httpx.Request, media_id: str) -> httpx.Response:
         await asyncio.sleep(0.002)  # like a real network: other calls get their turn meanwhile
@@ -84,62 +86,84 @@ def many_posts(count: int) -> dict[str, Any]:
 
 def test_authorize_url(provider: InstagramProvider) -> None:
     url = urlsplit(provider.authorize_url("s&t"))
-    assert f"{url.scheme}://{url.netloc}{url.path}" == "https://www.instagram.com/oauth/authorize"
+    assert f"{url.scheme}://{url.netloc}{url.path}" == "https://www.facebook.com/v27.0/dialog/oauth"
     assert {key: values[0] for key, values in parse_qs(url.query).items()} == {
         "client_id": "app-id",
+        "config_id": "config-id",  # holds the permissions, so no "scope"
         "redirect_uri": "https://api.example/callback",
         "response_type": "code",
-        "scope": ",".join(SCOPES),
+        "prompt": "login",
         "state": "s&t",
     }
 
 
+def test_only_reads_profile_and_insights(provider: InstagramProvider) -> None:
+    # The privacy policy promises no messages, no posting and no ads. The configuration in Meta must match this.
+    assert provider.required_scopes == ("instagram_basic", "instagram_manage_insights")
+
+
 @respx.mock
-@pytest.mark.parametrize("wrapped", [True, False])
-@pytest.mark.parametrize("permissions", [",".join(SCOPES), list(SCOPES)])
-async def test_exchange_code_returns_the_long_lived_token(
-    provider: InstagramProvider, wrapped: bool, permissions: object
+@pytest.mark.parametrize("extra", [{}, {"expires_in": 0}])
+async def test_exchange_code_returns_a_token_that_never_expires(
+    provider: InstagramProvider, extra: dict[str, int]
 ) -> None:
-    short = {"access_token": "short", "user_id": 17841400000000001, "permissions": permissions}
-    first = respx.post(CODE_URL).respond(json={"data": [short]} if wrapped else short)
-    second = respx.get(LONG_URL).respond(json={"access_token": "long", "token_type": "bearer", "expires_in": 5183944})
-    tokens = await provider.exchange_code("AQB-code#_")
-    assert tokens == TokenSet(
-        access_token="long", expires_at=NOW + timedelta(seconds=5183944), refreshed_at=NOW, scopes=SCOPES
-    )
-    form = parse_qs(first.calls.last.request.content.decode())
-    assert form["code"] == ["AQB-code"]
-    assert dict(second.calls.last.request.url.params) == {
-        "grant_type": "ig_exchange_token",
-        "client_secret": "app-secret",
-        "access_token": "short",
+    route = respx.post(CODE_URL).respond(json={"access_token": "tok", "token_type": "bearer"} | extra)
+    assert await provider.exchange_code("the-code") == TokenSet("tok", expires_at=None, refreshed_at=NOW)
+    request = route.calls.last.request
+    assert request.url.query == b""  # the app secret and the code travel in the body, not in the address
+    assert parse_qs(request.content.decode()) == {
+        "client_id": ["app-id"],
+        "client_secret": ["app-secret"],
+        "redirect_uri": ["https://api.example/callback"],
+        "code": ["the-code"],
     }
 
 
 @respx.mock
-async def test_scopes_are_unknown_when_instagram_does_not_list_them(provider: InstagramProvider) -> None:
-    respx.post(CODE_URL).respond(json={"access_token": "short", "user_id": "1"})
-    respx.get(LONG_URL).respond(json={"access_token": "long", "expires_in": 5183944})
-    assert (await provider.exchange_code("c")).scopes is None
+async def test_a_configuration_with_60_day_tokens_works_too(provider: InstagramProvider) -> None:
+    respx.post(CODE_URL).respond(json={"access_token": "tok", "expires_in": 5183944})
+    assert (await provider.exchange_code("c")).expires_at == NOW + timedelta(seconds=5183944)
+
+
+@respx.mock
+@pytest.mark.parametrize("body", [{}, {"access_token": ""}, {"access_token": "tok", "expires_in": "soon"}])
+async def test_an_unusable_token_answer_is_refused(provider: InstagramProvider, body: dict[str, str]) -> None:
+    respx.post(CODE_URL).respond(json=body)
+    with pytest.raises(ProviderError) as caught:
+        await provider.exchange_code("c")
+    assert caught.value.kind is ErrorKind.BAD_RESPONSE
+
+
+def refused(code: int, message: str, **extra: Any) -> httpx.Response:
+    return httpx.Response(400, json={"error": {"message": message, "type": "OAuthException", "code": code} | extra})
 
 
 @respx.mock
 @pytest.mark.parametrize(
-    ("message", "kind"),
+    ("response", "kind"),
     [
-        ("Matching code was not found or was already used", ErrorKind.REJECTED),
-        ("Invalid platform app", ErrorKind.MISCONFIGURED),  # what Meta really answers for a wrong app id
+        (refused(100, "This authorization code has been used."), ErrorKind.REJECTED),
+        (refused(100, "This authorization code has expired."), ErrorKind.REJECTED),
+        (refused(101, "Invalid Client ID"), ErrorKind.MISCONFIGURED),  # what Meta really answers for a wrong app id
+        (refused(101, "Error validating application", error_subcode=5), ErrorKind.MISCONFIGURED),
+        (httpx.Response(500, json={"error": {"code": 101}}), ErrorKind.UNAVAILABLE),  # Meta's trouble, not ours
+        (refused(1, "Error validating client secret."), ErrorKind.MISCONFIGURED),
+        (
+            refused(100, "... your redirect_uri is identical to the one ...", error_subcode=36008),
+            ErrorKind.MISCONFIGURED,
+        ),
+        (refused(1, "An unknown error occurred", is_transient=True), ErrorKind.UNAVAILABLE),
     ],
 )
-async def test_refused_code(provider: InstagramProvider, message: str, kind: ErrorKind) -> None:
-    respx.post(CODE_URL).respond(400, json={"error_type": "OAuthException", "code": 400, "error_message": message})
+async def test_refused_code(provider: InstagramProvider, response: httpx.Response, kind: ErrorKind) -> None:
+    respx.post(CODE_URL).mock(return_value=response)
     with pytest.raises(ProviderError) as caught:
         await provider.exchange_code("c")
     assert caught.value.kind is kind
 
 
 @respx.mock
-async def test_the_code_is_sent_once_even_if_instagram_fails(provider: InstagramProvider) -> None:
+async def test_the_code_is_sent_once_even_if_meta_fails(provider: InstagramProvider) -> None:
     route = respx.post(CODE_URL).respond(500)
     with pytest.raises(ProviderError) as caught:
         await provider.exchange_code("c")
@@ -147,58 +171,90 @@ async def test_the_code_is_sent_once_even_if_instagram_fails(provider: Instagram
     assert route.call_count == 1
 
 
-@respx.mock
-async def test_refresh(provider: InstagramProvider) -> None:
-    route = respx.get(REFRESH_URL).respond(json={"access_token": "new", "token_type": "bearer", "expires_in": 5183944})
-    old = TokenSet("old", expires_at=NOW + 5 * DAY, scopes=SCOPES)
-    new = await provider.refresh(old)
-    assert (new.access_token, new.refreshed_at, new.scopes) == ("new", NOW, SCOPES)
-    assert new.expires_at == NOW + timedelta(seconds=5183944)
-    assert dict(route.calls.last.request.url.params) == {"grant_type": "ig_refresh_token", "access_token": "old"}
+@pytest.mark.parametrize(("expires_at", "due"), [(None, False), (NOW + DAY, False), (NOW, True), (NOW - DAY, True)])
+def test_only_an_expired_token_needs_attention(
+    provider: InstagramProvider, expires_at: datetime | None, due: bool
+) -> None:
+    assert provider.needs_refresh(TokenSet("t", expires_at=expires_at)) is due
 
 
-async def test_an_expired_token_cannot_be_refreshed(provider: InstagramProvider) -> None:
-    with pytest.raises(ProviderError) as caught:  # no mock: it must not even try
+async def test_tokens_cannot_be_refreshed_so_the_creator_reconnects(provider: InstagramProvider) -> None:
+    with pytest.raises(ProviderError) as caught:  # no mock: it must not call Meta
         await provider.refresh(TokenSet("old", expires_at=NOW - DAY))
     assert caught.value.auth_error
 
 
-@pytest.mark.parametrize(
-    ("days_left", "days_old", "due"),
-    [(11, 49, False), (9, 51, True), (9, 0.5, False), (9, None, True), (-1, 61, True)],
-)
-def test_needs_refresh(provider: InstagramProvider, days_left: float, days_old: float | None, due: bool) -> None:
-    refreshed_at = None if days_old is None else NOW - days_old * DAY
-    assert provider.needs_refresh(TokenSet("t", NOW + days_left * DAY, refreshed_at=refreshed_at)) is due
+# --- Accounts ---------------------------------------------------------------------------------------------------
+
+
+def shared(*accounts: tuple[str, str], after: str | None = None) -> httpx.Response:
+    paging = {"cursors": {"after": after}, "next": "https://graph.facebook.com/next"} if after else {}
+    return httpx.Response(200, json={"data": [{"id": i, "username": name} for i, name in accounts], "paging": paging})
+
+
+@respx.mock
+async def test_list_accounts(provider: InstagramProvider) -> None:
+    route = respx.get(ACCOUNTS_URL).mock(return_value=shared((USER, "one"), ("17841400000000002", "two")))
+    assert await provider.list_accounts("tok") == [Account(USER, "one"), Account("17841400000000002", "two")]
+    request = route.calls.last.request
+    assert request.headers["authorization"] == "Bearer tok"
+    assert dict(request.url.params) == {"fields": "id,username", "limit": "100", "appsecret_proof": PROOF}
+
+
+@respx.mock
+async def test_list_accounts_reads_every_page_without_following_links(provider: InstagramProvider) -> None:
+    pages = iter([shared(("1", "a"), after="CURSOR"), shared(("2", "b"))])
+    route = respx.get(ACCOUNTS_URL).mock(side_effect=lambda _: next(pages))
+    assert [account.id for account in await provider.list_accounts("tok")] == ["1", "2"]
+    assert route.call_count == 2
+    assert route.calls.last.request.url.params["after"] == "CURSOR"
+
+
+@respx.mock
+async def test_list_accounts_stops_if_the_pages_never_end(provider: InstagramProvider) -> None:
+    route = respx.get(ACCOUNTS_URL).mock(return_value=shared(("1", "a"), after="SAME"))
+    assert await provider.list_accounts("tok") == [Account("1", "a")]
+    assert route.call_count <= 10
+
+
+@respx.mock
+@pytest.mark.parametrize("body", [{"data": []}, {}, {"data": [None, {}, {"id": "../me"}, {"username": "x"}]}])
+async def test_sharing_no_usable_account_is_its_own_error(provider: InstagramProvider, body: dict[str, Any]) -> None:
+    # E.g. the creator's account is a personal one, or belongs to another business portfolio.
+    respx.get(ACCOUNTS_URL).respond(json=body)
+    with pytest.raises(ProviderError) as caught:
+        await provider.list_accounts("tok")
+    assert caught.value.kind is ErrorKind.NO_ACCOUNT
 
 
 # --- Profile and errors -----------------------------------------------------------------------------------------
 
 
 @respx.mock
-@pytest.mark.parametrize("wrapped", [True, False])
-async def test_profile(provider: InstagramProvider, wrapped: bool) -> None:
-    me = fixture("instagram/me")
-    route = respx.get(f"{API}/me").respond(json={"data": [me]} if wrapped else me)
-    assert await provider.fetch_profile("tok") == Profile(
-        platform_user_id=USER,  # not "id", which differs per app
+async def test_profile(provider: InstagramProvider) -> None:
+    route = respx.get(f"{API}/{USER}").respond(json=fixture("instagram/profile"))
+    assert await provider.fetch_profile("tok", USER) == Profile(
+        platform_user_id=USER,
         username="fake.creator",
         display_name="Fake Creator",
         avatar_url="https://scontent.cdninstagram.com/fake.jpg?sig=1",
         followers=10_000,
         content_count=321,
-        account_type="MEDIA_CREATOR",
     )
     request = route.calls.last.request
     assert request.headers["authorization"] == "Bearer tok"
+    assert dict(request.url.params) == {
+        "fields": "id,username,name,profile_picture_url,followers_count,media_count",
+        "appsecret_proof": PROOF,  # a stolen token is useless without our app secret
+    }
     assert "tok" not in str(request.url)
 
 
 @respx.mock
-async def test_profile_without_a_user_id_is_refused(provider: InstagramProvider) -> None:
-    respx.get(f"{API}/me").respond(json={"id": "9", "username": "x"})
+async def test_an_empty_profile_is_refused(provider: InstagramProvider) -> None:
+    respx.get(f"{API}/{USER}").respond(json={})
     with pytest.raises(ProviderError) as caught:
-        await provider.fetch_profile("tok")
+        await provider.fetch_profile("tok", USER)
     assert caught.value.kind is ErrorKind.BAD_RESPONSE
 
 
@@ -209,6 +265,9 @@ async def test_profile_without_a_user_id_is_refused(provider: InstagramProvider)
         (meta_error(400, 190), ErrorKind.AUTH),  # Meta uses 400, not 401, for a bad token
         (meta_error(401, 190), ErrorKind.AUTH),
         (httpx.Response(401), ErrorKind.AUTH),
+        (meta_error(400, 100, error_subcode=33), ErrorKind.AUTH),  # the account isn't shared with us any more
+        (meta_error(400, 100), ErrorKind.REJECTED),
+        (refused(100, "Invalid appsecret_proof provided in the API argument"), ErrorKind.MISCONFIGURED),
         (meta_error(400, 4), ErrorKind.QUOTA_EXHAUSTED),
         (meta_error(400, 17), ErrorKind.RATE_LIMITED),
         (meta_error(400, 80002), ErrorKind.RATE_LIMITED),
@@ -216,13 +275,14 @@ async def test_profile_without_a_user_id_is_refused(provider: InstagramProvider)
         (meta_error(400, 1, is_transient=True), ErrorKind.UNAVAILABLE),
         (meta_error(400, 10), ErrorKind.REJECTED),
         (httpx.Response(400, json={"error": "text"}), ErrorKind.REJECTED),
+        (httpx.Response(400, json={"error": {"code": 100, "message": 5}}), ErrorKind.REJECTED),
         (httpx.Response(500, text="<html>"), ErrorKind.UNAVAILABLE),
     ],
 )
 async def test_errors(provider: InstagramProvider, response: httpx.Response, kind: ErrorKind) -> None:
-    respx.get(f"{API}/me").mock(return_value=response)
+    respx.get(f"{API}/{USER}").mock(return_value=response)
     with pytest.raises(ProviderError) as caught:
-        await provider.fetch_profile("tok")
+        await provider.fetch_profile("tok", USER)
     assert caught.value.kind is kind
 
 
@@ -286,6 +346,23 @@ async def test_posts_without_insights_are_skipped(provider: InstagramProvider) -
     # E.g. published before the account became Professional.
     mock_posts(lambda media_id, metric: UNSUPPORTED if media_id == "102" else spec_example(media_id, metric))
     assert (await provider.fetch_content_stats("tok", PROFILE)).summary.sample_size == 1
+
+
+@respx.mock
+async def test_a_deleted_post_does_not_disconnect_the_account(provider: InstagramProvider) -> None:
+    gone = meta_error(400, 100, error_subcode=33)
+    mock_posts(lambda media_id, metric: gone if media_id == "102" else spec_example(media_id, metric))
+    assert (await provider.fetch_content_stats("tok", PROFILE)).summary.sample_size == 1
+
+
+@respx.mock
+async def test_every_data_call_is_signed_with_the_app_secret(provider: InstagramProvider) -> None:
+    mock_demographics(lambda _, name: breakdown([name], [(["a"], 1)]))  # first: the posts' pattern matches it too
+    mock_posts(spec_example)
+    await provider.fetch_content_stats("tok", PROFILE)
+    await provider.fetch_demographics("tok", PROFILE)
+    assert respx.calls.call_count > 10
+    assert {call.request.url.params.get("appsecret_proof") for call in respx.calls} == {PROOF}
 
 
 @respx.mock
@@ -385,6 +462,7 @@ async def test_demographics_ask_for_every_audience_and_breakdown(provider: Insta
         "timeframe": "this_month",
         "breakdown": params["breakdown"],
         "metric_type": "total_value",
+        "appsecret_proof": PROOF,
     }
 
 
@@ -487,21 +565,14 @@ async def test_a_sum_with_a_missing_part_is_unknown(provider: InstagramProvider)
 
 
 @respx.mock
-@pytest.mark.parametrize("permissions", ["", []])
-async def test_no_permissions_granted_differs_from_not_told(provider: InstagramProvider, permissions: object) -> None:
-    respx.post(CODE_URL).respond(json={"access_token": "short", "permissions": permissions})
-    respx.get(LONG_URL).respond(json={"access_token": "long", "expires_in": 5183944})
-    assert (await provider.exchange_code("c")).scopes == ()
-
-
-@respx.mock
-async def test_a_graph_api_outage_does_not_block_sign_in(provider: InstagramProvider) -> None:
-    respx.get(f"{API}/me").respond(503)
+async def test_a_data_outage_does_not_block_the_code_exchange(provider: InstagramProvider) -> None:
+    # A code works once and expires, so it is worth exchanging even while data calls are paused.
+    respx.get(f"{API}/{USER}").respond(503)
     for _ in range(6):
         with pytest.raises(ProviderError):
-            await provider.fetch_profile("tok")
-    respx.get(REFRESH_URL).respond(json={"access_token": "new", "expires_in": 5183944})
-    assert (await provider.refresh(TokenSet("old", expires_at=NOW + DAY))).access_token == "new"
+            await provider.fetch_profile("tok", USER)
+    respx.post(CODE_URL).respond(json={"access_token": "new"})
+    assert (await provider.exchange_code("c")).access_token == "new"
 
 
 @respx.mock

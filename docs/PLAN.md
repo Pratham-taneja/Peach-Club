@@ -373,10 +373,11 @@ Where the code deliberately differs from the spec:
 | N4 | Skip an Instagram post whose insights fail. | Skips refused posts and at most 2 (and at most a quarter of the posts) that fail with server errors; more, or a timeout or rate limit, fails the sync. | During an outage the average would silently cover only the remaining posts. The last good snapshot stays visible. |
 | N5 | City percentages are of the listed rows. | Of everyone whose country is known; no cities if that is unknown. | Meta lists only the top 45 cities. **YouTube countries are still shares of the top 25**, as in the spec. |
 | N6 | Retry 5xx and 429 twice. | Never repeats an OAuth code exchange; a `Retry-After` over 5 s is reported, not waited for. | A code works once; waiting would hold a worker. |
-| N7 | Instagram tokens travel in URLs. | Data calls use the `Authorization` header (Meta reads it: checked live). | Only the long-lived exchange and refresh need the URL. |
+| N7 | Instagram tokens travel in URLs. | Every call uses the `Authorization` header (Meta reads it: checked live). | Since Unified login (2026-12-24) no call needs a secret in the URL. |
 | N8 | Interactions fall back to a sum. | Only when likes, comments, saves and shares are all known. | The sum would be too low. |
 
-For M5: check `scopes` (`None` means the platform didn't say), map `NO_CHANNEL` to `no_youtube_channel`, `transient`
+For M5: check `scopes` (`None` means the platform didn't say), map `NO_ACCOUNT` to `no_youtube_channel` (YouTube) or a new
+`no_instagram_account` (Instagram), `transient`
 to `platform_unavailable`, and an `AUTH` or `REJECTED` error during the code exchange to "please try again". For M6:
 Instagram genders are `F`/`M`/`U`, YouTube's are `female`/`male`; the dashboard needs one label for both.
 
@@ -418,3 +419,27 @@ real and are fixed, tests first. It has not seen these last fixes (weekly allowa
 | Endless `Retry-After` digits became infinity; report rows without a name gave a "None" group; an overflowing total gave 0% for all; `https://` without a host was accepted. | Fixed |
 | Four tests could pass with wrong code. | Fixed |
 | "A success should reset the failure count only if no failure happened since it started." | **Rejected.** Simulated at 100 calls a second with 2% ordinary errors, this opens the breaker for a healthy platform 12 times in 10 minutes, against 0 now. In a real outage successes stop, so the count isn't reset for long |
+
+### Unified login for Instagram (2026-12-24, owner approved): not yet reviewed
+
+Meta offers our new app only "API setup with Unified login"; "Instagram API with Instagram Login", which the spec was
+written for, is closed to new apps. M4's sign-in half was rewritten, tests first. Posts, insights and audience code
+stayed the same apart from the address. Spec section 10.1 describes the new login.
+
+| # | Decision | Why |
+|---|---|---|
+| U1 | Ask only for `instagram_basic` and `instagram_manage_insights`. Meta's default configuration also asks for messages, so ours is made by hand. | The privacy policy promises read-only access and no DMs, and each permission has to be justified in App Review. |
+| U2 | Tokens that never expire, and no renewal code. | Renewing needs `business_management` (control over the creator's whole portfolio). Reconnecting is the fallback. |
+| U3 | `list_accounts` for both platforms; `fetch_profile` takes the account id. | One Instagram sign-in can share several accounts, so M5 needs a "which account?" step. A YouTube answer for a different channel is refused. |
+| U4 | Every data call carries `appsecret_proof`. | With "Require App Secret" switched on in Meta's dashboard, a stolen token is useless without our secret. |
+| U5 | The app secret is sent in the body of the code exchange, not in the address as in Meta's examples. | Addresses end up in logs. Checked live: Meta reads the body. |
+| U6 | `prompt=login`. | Otherwise someone already logged in to Facebook never sees the Instagram option. |
+| U7 | The "Professional account" gate (D1) needs no check of its own. | Personal accounts can't be shared. M5 must explain this when no account comes back. |
+
+**Checked:** Meta's real servers with made-up values (login address, code exchange, error answers). **Not verified,
+needs the keys and a configuration:** a real sign-in; that a configuration without the messages permission can be
+used for Unified login; that `expires_in` is missing for a "Never" token; subcode `33` when access is withdrawn.
+
+For M5: the "which account?" step; anyone with access to a creator's portfolio could sign in as that creator, which
+makes the optional 2FA more valuable. For M6: Meta's deletion callback names a *person*, which may not match an
+Instagram account: test it with the test app, and treat error 190 as withdrawn access as well.

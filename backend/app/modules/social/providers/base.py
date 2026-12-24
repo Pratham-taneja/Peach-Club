@@ -22,7 +22,7 @@ class Platform(StrEnum):
 
 class ErrorKind(StrEnum):
     AUTH = "auth"  # the creator must reconnect: token expired or revoked
-    NO_CHANNEL = "no_channel"  # the Google account has no YouTube channel
+    NO_ACCOUNT = "no_account"  # signed in, but without a YouTube channel or without sharing an Instagram account
     REJECTED = "rejected"  # this request was refused; repeating it won't help
     BAD_RESPONSE = "bad_response"  # the answer lacks something essential
     MISCONFIGURED = "misconfigured"  # our app's fault, e.g. a wrong client secret: alert, don't blame the creator
@@ -31,7 +31,7 @@ class ErrorKind(StrEnum):
     UNAVAILABLE = "unavailable"  # platform down, timed out, or the circuit breaker is open
 
 
-MAX_TOKEN_SECONDS = 366 * 24 * 3600  # Instagram's last 60 days, Google's an hour: more is a broken answer
+MAX_TOKEN_SECONDS = 366 * 24 * 3600  # Google's last an hour, Meta's 60 days or forever: more is a broken answer
 _TRANSIENT = frozenset({ErrorKind.RATE_LIMITED, ErrorKind.QUOTA_EXHAUSTED, ErrorKind.UNAVAILABLE})
 
 
@@ -70,7 +70,7 @@ class TokenSet:
     """Decrypted tokens, in memory only. ``repr`` hides them so they can't leak into a log or traceback."""
 
     access_token: str = field(repr=False)
-    expires_at: datetime
+    expires_at: datetime | None  # None: it doesn't expire (Instagram)
     refresh_token: str | None = field(default=None, repr=False)  # YouTube only
     refreshed_at: datetime | None = None
     scopes: tuple[str, ...] | None = None  # None: the platform didn't say; (): it granted nothing
@@ -84,8 +84,16 @@ class Profile:
     avatar_url: str | None = None
     followers: int | None = None  # None when hidden
     content_count: int | None = None
-    account_type: str | None = None  # Instagram: BUSINESS, MEDIA_CREATOR, ... (eligibility check, M5)
     uploads_playlist_id: str | None = None  # YouTube: where the channel's videos are listed
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    """An account the creator let us read. On Instagram one sign-in can share several."""
+
+    id: str  # the ``platform_user_id`` of its profile
+    username: str | None = None
+    profile: Profile | None = None  # when the platform already sent it, so sign-in needn't ask again
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +117,11 @@ class SocialProvider(Protocol):
     async def exchange_code(self, code: str) -> TokenSet: ...
     def needs_refresh(self, token_set: TokenSet) -> bool: ...
     async def refresh(self, token_set: TokenSet) -> TokenSet: ...
-    async def fetch_profile(self, access_token: str) -> Profile: ...
+    async def list_accounts(self, access_token: str) -> list[Account]:
+        """At least one, or :class:`ProviderError` of kind ``NO_ACCOUNT``."""
+        ...
+
+    async def fetch_profile(self, access_token: str, account_id: str) -> Profile: ...
     async def fetch_content_stats(self, access_token: str, profile: Profile) -> ContentStats: ...
     async def fetch_demographics(self, access_token: str, profile: Profile) -> list[DemographicSet]: ...
 

@@ -219,6 +219,7 @@ def test_providers_respect_configuration_and_kill_switches() -> None:
     settings = make_settings(
         ig_app_id="1",
         ig_app_secret="s",
+        ig_config_id="2",
         ig_redirect_uri="https://example.test/cb",
         google_client_id="g",
         google_client_secret="s",
