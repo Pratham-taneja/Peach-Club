@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from http import HTTPStatus
 from typing import Annotated, get_args
 
@@ -21,6 +22,7 @@ from app.core.security import (
     OAuthMode,
     hash_session_token,
     is_from_our_site,
+    oauth_state_mode,
     verify_csrf,
 )
 from app.modules.auth import oauth, service, two_factor
@@ -44,6 +46,13 @@ log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 two_factor_router = APIRouter(prefix="/me/two-factor", tags=["two-factor"])
+
+
+# Per address. One address can be a whole mobile network or an event's Wi-Fi, so these only stop floods.
+START_LIMIT = 100
+CALLBACK_LIMIT = 150
+PENDING_IP_LIMIT = 300
+PENDING_LIMIT = 30  # per unfinished sign-in; guessing 2FA codes has its own, much lower limit per creator
 
 
 # --- Page visits: Google and Meta --------------------------------------------------------------------------------
@@ -148,7 +157,7 @@ async def start(
             caller=await _caller(request),
         )
 
-    return await _page(request, "auth_start", 20, wanted, step)
+    return await _page(request, "auth_start", START_LIMIT, wanted, step)
 
 
 @router.get(
@@ -177,7 +186,9 @@ async def callback(
             caller=await _caller(request),
         )
 
-    return await _page(request, "auth_callback", 30, "login", step)
+    settings = request.app.state.settings
+    mode = oauth_state_mode(read_cookie(request, OAUTH_COOKIE, settings), settings.secret_key.get_secret_value())
+    return await _page(request, "auth_callback", CALLBACK_LIMIT, mode, step)
 
 
 # --- JSON ---------------------------------------------------------------------------------------------------------
@@ -197,7 +208,15 @@ async def get_providers(request: Request) -> ProvidersResponse:
     return await service.provider_availability(request.app.state.settings, request.app.state.flags)
 
 
-_pending_limit = Depends(rate_limit_dependency("auth_pending", limit=30, window_seconds=60))
+def _pending_key(request: Request) -> str:
+    token = read_cookie(request, PENDING_COOKIE, request.app.state.settings)
+    return hash_session_token(token) if token else client_ip_key(request)
+
+
+_pending_limits = [
+    Depends(rate_limit_dependency("auth_pending_ip", limit=PENDING_IP_LIMIT, window_seconds=60)),
+    Depends(rate_limit_dependency("auth_pending", limit=PENDING_LIMIT, window_seconds=60, key_fn=_pending_key)),
+]
 
 
 @router.get(
@@ -205,7 +224,7 @@ _pending_limit = Depends(rate_limit_dependency("auth_pending", limit=30, window_
     summary="What is left to do in an unfinished sign-in",
     response_model=PendingSignIn,
     responses=error_responses(401, 429, 500, 503),
-    dependencies=[_pending_limit],
+    dependencies=_pending_limits,
 )
 async def get_pending(request: Request) -> PendingSignIn:
     ctx = auth_context(request.app)
@@ -225,7 +244,7 @@ async def get_pending(request: Request) -> PendingSignIn:
     description="Unlike `/auth/logout`, this keeps the session of a creator who was connecting another account.",
     status_code=204,
     responses=error_responses(403, 429, 500, 503),
-    dependencies=[_pending_limit],
+    dependencies=_pending_limits,
 )
 async def give_up_pending(request: Request, response: Response) -> None:
     ctx = auth_context(request.app)
@@ -239,7 +258,7 @@ async def give_up_pending(request: Request, response: Response) -> None:
     summary="Choose which of the shared Instagram accounts to use",
     response_model=NextPage,
     responses=error_responses(400, 401, 403, 404, 409, 422, 429, 500, 503),
-    dependencies=[_pending_limit],
+    dependencies=_pending_limits,
 )
 async def choose_account(request: Request, response: Response, body: ChooseAccount) -> NextPage:
     ctx = auth_context(request.app)
@@ -254,7 +273,7 @@ async def choose_account(request: Request, response: Response, body: ChooseAccou
     summary="Finish logging in with a 6-digit or recovery code",
     response_model=NextPage,
     responses=error_responses(400, 401, 403, 404, 409, 422, 429, 500, 503),
-    dependencies=[_pending_limit],
+    dependencies=_pending_limits,
 )
 async def enter_code(request: Request, response: Response, body: EnterCode) -> NextPage:
     ctx = auth_context(request.app)
@@ -271,6 +290,15 @@ def _next_page(request: Request, response: Response, result: Next) -> NextPage:
     return NextPage(next=result.page)
 
 
+@contextmanager
+def _carry_on() -> Iterator[None]:
+    """Still clear the cookies while Redis is down: on a shared computer that is what counts."""
+    try:
+        yield
+    except (RedisError, AppError) as error:
+        log.error("logout_incomplete", error_type=type(error).__name__)
+
+
 @router.post(
     "/logout",
     summary="Log out on this device",
@@ -282,13 +310,12 @@ async def log_out(request: Request) -> Response:
     verify_csrf(request, settings, auth_via_cookie=True)
     session = read_cookie(request, SESSION_COOKIE, settings)
     pending = read_cookie(request, PENDING_COOKIE, settings)
-    try:
-        if session and request.app.state.sessions is not None:
+    if session and request.app.state.sessions is not None:
+        with _carry_on():
             await request.app.state.sessions.delete(session)
-        if pending:
+    if pending:
+        with _carry_on():
             await auth_context(request.app).pending.delete(hash_session_token(pending))
-    except (RedisError, AppError) as error:  # still clear the cookies: on a shared computer that is what counts
-        log.error("logout_incomplete", error_type=type(error).__name__)
     response = Response(status_code=HTTPStatus.NO_CONTENT)
     for name in (SESSION_COOKIE, PENDING_COOKIE, OAUTH_COOKIE):
         clear_cookie(response, name, settings)

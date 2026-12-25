@@ -33,7 +33,8 @@ window.PeachApi = (function () {
       "Instagram didn't share an account with us. It has to be a Professional one (Creator or Business), and you " +
       "have to tick it when Instagram asks.",
     no_youtube_channel: "That Google account has no YouTube channel. Try another one.",
-    offline: "We can't reach peach club. right now. Check your connection and try again.",
+    // Also when our own servers are the problem: the browser can't tell the two apart.
+    offline: "We can't reach peach club. right now. Please try again in a minute, or check your connection.",
     platform_unavailable: "That platform isn't answering, or is paused for a moment. Please try again later.",
     rate_limited: "Too many tries. Please wait a little.",
     service_unavailable: "We're having a short problem. Please try again in a minute.",
@@ -51,6 +52,11 @@ window.PeachApi = (function () {
     return Object.prototype.hasOwnProperty.call(MESSAGES, code) ? MESSAGES[code] : MESSAGES.other;
   }
 
+  /** For an answer that isn't ours, such as the error page of a server in between. */
+  function codeForStatus(status) {
+    return status === 429 ? "rate_limited" : status >= 500 ? "service_unavailable" : "other";
+  }
+
   /** Resolves with the JSON answer (null if empty). Rejects with {code, retryAfter}; never hangs. */
   function request(method, path, body, timeoutMs) {
     var controller = new AbortController();
@@ -64,10 +70,13 @@ window.PeachApi = (function () {
     return fetch(base + path, options)
       .then(function (res) {
         if (res.status === 204) return null;
-        return res.json().then(function (data) {
-          if (res.ok) return data;
+        return res.json().catch(function (error) {
+          if (error instanceof SyntaxError) return null; // not JSON; anything else means the connection broke off
+          throw error;
+        }).then(function (data) {
+          if (res.ok && data) return data;
           throw {
-            code: (data && data.error && data.error.code) || "other",
+            code: (data && data.error && data.error.code) || codeForStatus(res.status),
             retryAfter: Number(res.headers.get("Retry-After")) || 0
           };
         });
@@ -90,6 +99,8 @@ window.PeachApi = (function () {
     /** Only our own pages, whatever the answer says. */
     go: function (page) {
       window.location.assign(/^\/[a-z]/.test(page) ? page : "/login/");
-    }
+    },
+    /** After logging out: the Back button doesn't return to the page we leave. */
+    leave: function () { window.location.replace("/login/"); }
   };
 })();

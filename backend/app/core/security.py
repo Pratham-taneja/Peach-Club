@@ -84,15 +84,8 @@ def sign_oauth_state(
     return f"{encoded}.{_b64url_encode(sig)}"
 
 
-def verify_oauth_state(
-    signed_token: str | None,
-    secret_key: str,
-    *,
-    expected_state: str | None,
-    expected_platform: str,
-    expected_session_hash: str | None = None,
-) -> OAuthStatePayload:
-    """Verify cookie signature, expiry, OAuth state nonce, platform and connect-mode session binding."""
+def _read_signed_state(signed_token: str | None, secret_key: str) -> dict[str, Any]:
+    """What we once signed. Nothing else is checked: it may have expired, or belong to another attempt."""
     if not signed_token:
         raise AppError(ErrorCode.SESSION_EXPIRED, "Your sign-in session expired. Please try again.")
     if not signed_token.isascii():
@@ -120,7 +113,28 @@ def verify_oauth_state(
 
     if not isinstance(raw, dict):
         raise AppError(ErrorCode.STATE_MISMATCH, "Invalid sign-in state. Please try again.")
+    return raw
 
+
+def oauth_state_mode(signed_token: str | None, secret_key: str) -> OAuthMode:
+    """What the creator was doing, so that an error can lead back there. Good for nothing else."""
+    try:
+        mode = _read_signed_state(signed_token, secret_key).get("mode")
+    except AppError:
+        return "login"
+    return "signup" if mode == "signup" else "connect" if mode == "connect" else "login"
+
+
+def verify_oauth_state(
+    signed_token: str | None,
+    secret_key: str,
+    *,
+    expected_state: str | None,
+    expected_platform: str,
+    expected_session_hash: str | None = None,
+) -> OAuthStatePayload:
+    """Verify cookie signature, expiry, OAuth state nonce, platform and connect-mode session binding."""
+    raw = _read_signed_state(signed_token, secret_key)
     exp = raw.get("exp")
     if isinstance(exp, bool) or not isinstance(exp, int) or exp < int(time.time()):
         raise AppError(ErrorCode.SESSION_EXPIRED, "Your sign-in session expired. Please try again.")
@@ -177,8 +191,11 @@ def hash_session_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+_SESSION_PREFIX = "pc:sess:"
+
+
 def _session_key(token_hash: str) -> str:
-    return f"pc:sess:{token_hash}"
+    return _SESSION_PREFIX + token_hash
 
 
 def _creator_sessions_key(creator_id: str) -> str:
@@ -210,8 +227,21 @@ class SessionData:
         return 0 if math.isinf(age) else min(SESSION_TTL_SECONDS, int(SESSION_MAX_AGE_SECONDS - age))
 
 
-# Note: this script names session keys it didn't receive in KEYS, which Redis Cluster forbids. Use a
+# Note: these scripts name session keys they didn't receive in KEYS, which Redis Cluster forbids. Use a
 # non-cluster Redis (ElastiCache "cluster mode disabled", with a replica), as docs/aws-checklist.md says.
+
+# Sessions that ran out leave their hash in the creator's set. Each log-in clears those away.
+_CREATE_SESSION_LUA = """
+for _, h in ipairs(redis.call("SMEMBERS", KEYS[1])) do
+    if redis.call("EXISTS", ARGV[1] .. h) == 0 then
+        redis.call("SREM", KEYS[1], h)
+    end
+end
+redis.call("SET", ARGV[1] .. ARGV[2], ARGV[3], "EX", ARGV[4])
+redis.call("SADD", KEYS[1], ARGV[2])
+redis.call("EXPIRE", KEYS[1], ARGV[4])
+"""
+
 _DELETE_ALL_SESSIONS_LUA = """
 local hashes = redis.call("SMEMBERS", KEYS[1])
 for _, h in ipairs(hashes) do
@@ -226,13 +256,13 @@ class SessionStore:
     """Server-side Redis sessions with SHA-256 token keys: 30 days after the last visit, 90 days in total.
 
     Every call goes through the shared :class:`RedisCircuit`: during an outage, lookups fail immediately with a
-    ``RedisError`` (which ``current_creator`` turns into "please log in again") instead of each waiting out the
-    socket timeout.
+    ``RedisError`` (answered with "please try again", 503) instead of each waiting out the socket timeout.
     """
 
     def __init__(self, redis: Redis, circuit: RedisCircuit | None = None) -> None:
         self._redis = redis
         self._circuit = circuit or RedisCircuit()
+        self._create_script = redis.register_script(_CREATE_SESSION_LUA)
         self._delete_all_script = redis.register_script(_DELETE_ALL_SESSIONS_LUA)
 
     @contextmanager
@@ -262,11 +292,9 @@ class SessionStore:
         payload = json.dumps(asdict(data), separators=(",", ":"))
         creator_key = _creator_sessions_key(data.creator_id)
         with self._redis_call():
-            async with self._redis.pipeline(transaction=True) as pipe:
-                pipe.set(_session_key(token_hash), payload, ex=SESSION_TTL_SECONDS)
-                pipe.sadd(creator_key, token_hash)
-                pipe.expire(creator_key, SESSION_TTL_SECONDS)
-                await pipe.execute()
+            await self._create_script(
+                keys=[creator_key], args=[_SESSION_PREFIX, token_hash, payload, SESSION_TTL_SECONDS]
+            )
         return raw_token, data
 
     async def get(self, raw_token: str) -> tuple[SessionData, bool] | None:
@@ -331,7 +359,7 @@ class SessionStore:
     async def delete_all_for_creator(self, creator_id: uuid.UUID) -> int:
         creator_key = _creator_sessions_key(str(creator_id))
         with self._redis_call():
-            return int(await self._delete_all_script(keys=[creator_key], args=["pc:sess:"]))
+            return int(await self._delete_all_script(keys=[creator_key], args=[_SESSION_PREFIX]))
 
 
 def allowed_request_origins(settings: Settings) -> set[str]:
@@ -348,12 +376,15 @@ def allowed_request_origins(settings: Settings) -> set[str]:
 def is_from_our_site(request: Request, settings: Settings) -> bool:
     """Whether a click on our own pages led here. Unlike POSTs, page visits can be started by a link anywhere.
 
-    Browsers send ``Sec-Fetch-Site``, which pages can't fake. Those from before 2023 don't: then the referrer must
-    be ours. A missing referrer counts as foreign, because the other site decides whether one is sent.
+    Browsers send ``Sec-Fetch-Site``, which pages can't fake. ``same-site`` also covers other subdomains, such as a
+    hacked blog, and browsers from before 2023 send nothing: in both cases the referrer must be ours. A missing
+    referrer counts as foreign, because the other site decides whether one is sent.
     """
-    fetch_site = request.headers.get("sec-fetch-site")
-    if fetch_site is not None:
-        return fetch_site.lower() in _ALLOWED_SEC_FETCH_SITES
+    fetch_site = request.headers.get("sec-fetch-site", "").lower()
+    if fetch_site == "same-origin":
+        return True
+    if fetch_site not in {"", "same-site"}:
+        return False
     parts = urlsplit(request.headers.get("referer", ""))
     return f"{parts.scheme}://{parts.netloc}".lower() in allowed_request_origins(settings)
 

@@ -154,6 +154,7 @@ def refused(code: int, message: str, **extra: Any) -> httpx.Response:
             refused(100, "... your redirect_uri is identical to the one ...", error_subcode=36008),
             ErrorKind.MISCONFIGURED,
         ),
+        (refused(1, "An unknown error occurred"), ErrorKind.UNAVAILABLE),
         (refused(1, "An unknown error occurred", is_transient=True), ErrorKind.UNAVAILABLE),
     ],
 )
@@ -266,6 +267,8 @@ async def test_an_empty_profile_is_refused(provider: InstagramProvider) -> None:
     [
         (meta_error(400, 190), ErrorKind.AUTH),  # Meta uses 400, not 401, for a bad token
         (meta_error(401, 190), ErrorKind.AUTH),
+        (meta_error(400, 102), ErrorKind.AUTH),  # "API Session": also a token that ended
+        (meta_error(400, 102, error_subcode=463), ErrorKind.AUTH),
         (httpx.Response(401), ErrorKind.AUTH),
         (meta_error(400, 100, error_subcode=33), ErrorKind.AUTH),  # the account isn't shared with us any more
         (meta_error(400, 100), ErrorKind.REJECTED),
@@ -274,6 +277,7 @@ async def test_an_empty_profile_is_refused(provider: InstagramProvider) -> None:
         (meta_error(400, 17), ErrorKind.RATE_LIMITED),
         (meta_error(400, 80002), ErrorKind.RATE_LIMITED),
         (meta_error(400, 2), ErrorKind.UNAVAILABLE),
+        (meta_error(400, 1), ErrorKind.UNAVAILABLE),  # "API Unknown: possibly a temporary issue"
         (meta_error(400, 1, is_transient=True), ErrorKind.UNAVAILABLE),
         (meta_error(400, 10), ErrorKind.REJECTED),
         (httpx.Response(400, json={"error": "text"}), ErrorKind.REJECTED),
@@ -378,6 +382,28 @@ async def test_only_the_latest_12_posts_are_asked_about(provider: InstagramProvi
 async def test_one_permanently_broken_post_does_not_block_the_account(provider: InstagramProvider) -> None:
     mock_posts(lambda media_id, _: httpx.Response(500) if media_id == "205" else ok("insights_reel"), many_posts(12))
     assert (await provider.fetch_content_stats("tok", PROFILE)).summary.sample_size == 11
+
+
+@respx.mock
+@pytest.mark.parametrize("answer", [meta_error(400, 2), meta_error(400, 1), meta_error(400, 100, is_transient=True)])
+async def test_a_temporary_error_sent_as_a_400_costs_one_post_too(
+    provider: InstagramProvider, answer: httpx.Response
+) -> None:
+    mock_posts(lambda media_id, _: answer if media_id == "205" else ok("insights_reel"), many_posts(12))
+    assert (await provider.fetch_content_stats("tok", PROFILE)).summary.sample_size == 11
+
+
+@respx.mock
+async def test_a_timeout_on_one_post_still_fails_the_sync(provider: InstagramProvider) -> None:
+    def answer(media_id: str, _: str) -> httpx.Response:
+        if media_id == "205":
+            raise httpx.ReadTimeout("slow")
+        return ok("insights_reel")
+
+    mock_posts(answer, many_posts(12))
+    with pytest.raises(ProviderError) as caught:
+        await provider.fetch_content_stats("tok", PROFILE)
+    assert caught.value.reason == "timeout"
 
 
 @respx.mock

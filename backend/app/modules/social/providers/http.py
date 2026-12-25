@@ -155,9 +155,9 @@ class ProviderHttp:
             )
             if attempt == retries or not repeatable or not worth_it:
                 raise failure
-            # Jitter keeps many workers from retrying in step.
+            # Jitter keeps many workers from retrying in step, also when all were told to wait equally long.
             backoff = 2**attempt * random.uniform(0.5, 0.9)  # noqa: S311 - not security related
-            await self._sleep(max(backoff, retry_after or 0))
+            await self._sleep((retry_after or 0) + backoff)
         raise AssertionError("unreachable: the last attempt returns or raises")
 
     async def _send(self, service: Service, request: httpx.Request) -> httpx.Response:

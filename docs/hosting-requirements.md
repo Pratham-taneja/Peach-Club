@@ -28,7 +28,7 @@ Split layout rules:
 
 | Path | Cache | Must pass through to the API |
 |---|---|---|
-| `/api/*` | **Never cache.** Not redirects, not `Set-Cookie` responses, not errors. | All query strings, all cookies, and the headers `Origin`, `Sec-Fetch-Site`, `User-Agent`, `X-PeachClub-Client`, `Authorization`, plus the real client IP (`X-Forwarded-For` or the CDN's viewer-address header). |
+| `/api/*` | **Never cache.** Not redirects, not `Set-Cookie` responses, not errors. | All query strings, all cookies, and the headers `Origin`, `Referer`, `Sec-Fetch-Site`, `User-Agent`, `X-PeachClub-Client`, `Authorization`, plus the real client IP (`X-Forwarded-For` or the CDN's viewer-address header). |
 | `/creator/assets/*` (dashboard build output; every file name contains a content hash) | 1 year, immutable | nothing |
 | Everything else static: HTML pages, and the login page's `app.js`, `styles.css`, `assets/*` (stable names) | `no-cache` + ETag (revalidate; unchanged files return a cheap 304) | nothing |
 
@@ -59,7 +59,7 @@ A per-IP rate limit at the edge that does **not** depend on our Redis (e.g. AWS 
 
 | Path | Limit per IP |
 |---|---|
-| `/api/v1/auth/*/start` | 20 / minute |
+| `/api/v1/auth/*/start` | 100 / minute (a mobile network or an event's Wi-Fi shares one address) |
 | `/api/v1/creators/handles/*` | 60 / minute |
 | `/api/*` overall | 600 / 5 minutes |
 

@@ -85,6 +85,23 @@ async def test_session_store_hashes_tokens_refreshes_and_revokes(clean_redis: tu
     assert await store.get(token2) is None
 
 
+async def test_ended_sessions_are_forgotten_at_the_next_login(clean_redis: tuple[str, Redis]) -> None:
+    _, redis = clean_redis
+    store = SessionStore(redis)
+    creator_id = uuid.uuid4()
+    creator_key = f"pc:creator_sessions:{creator_id}"
+    ended, _ = await store.create(creator_id)
+    active, _ = await store.create(creator_id)
+    await redis.delete(f"pc:sess:{hash_session_token(ended)}")  # as when its time is up
+    newest, _ = await store.create(creator_id)
+    assert await redis.smembers(creator_key) == {hash_session_token(active), hash_session_token(newest)}
+    assert await redis.ttl(creator_key) > SESSION_TTL_SECONDS - 60
+    assert await redis.ttl(f"pc:sess:{hash_session_token(newest)}") > SESSION_TTL_SECONDS - 60
+    assert await store.delete_all_for_creator(creator_id) == 2
+    assert await store.get(active) is None
+    assert await store.get(newest) is None
+
+
 async def _set_age(redis: Redis, token: str, *, days: float, ttl_days: float) -> None:
     key = f"pc:sess:{hash_session_token(token)}"
     data = json.loads(await redis.get(key))
@@ -217,7 +234,7 @@ async def test_current_creator_csrf_sliding_cookie_and_rate_limiting(
         assert int(blocked.headers["retry-after"]) >= 1
 
 
-async def test_redis_outage_fails_sessions_to_401_and_readiness_to_503(
+async def test_redis_outage_is_a_503_and_not_ready(
     test_database: DatabaseUrls,
     clean_redis: tuple[str, Redis],
     monkeypatch: pytest.MonkeyPatch,
@@ -247,8 +264,9 @@ async def test_redis_outage_fails_sessions_to_401_and_readiness_to_503(
 
         client.cookies.set(SESSION_COOKIE, "some-token")
         res = client.get("/api/v1/_test/me")
-        assert res.status_code == 401
-        assert res.json()["error"]["code"] == "not_authenticated"
+        assert res.status_code == 503  # not 401: logging in again needs Redis too, and the session is still there
+        assert res.json()["error"]["code"] == "service_unavailable"
+        assert int(res.headers["retry-after"]) >= 1
 
         ready = client.get("/api/v1/health/ready")
         assert ready.status_code == 503

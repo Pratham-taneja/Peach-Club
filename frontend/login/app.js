@@ -78,7 +78,7 @@
   var handleCheckTimer = null;
 
   function loadProviders() {
-    return api.get("/auth/providers", 3000).then(
+    return api.get("/auth/providers", 8000).then(
       function (data) { providers = data; },
       function () { providers = null; }
     );
@@ -248,7 +248,7 @@
     }
 
     if (!skipHash && window.history && window.history.replaceState) {
-      window.history.replaceState(null, "", "#" + currentMode);
+      window.history.replaceState(null, "", window.location.pathname + "#" + currentMode); // also drops ?step=
     }
 
     syncPreviewCard();
@@ -317,6 +317,7 @@
     var params = currentMode === "signup" ? signupForm() : { mode: "login" };
     if (!params) return;
     if (currentMode === "signup") saveDraft();
+    else forgetDraft();
     setBusy(true);
     // Not known yet, or not reachable a moment ago: ask (again) before sending anyone away.
     (providers ? Promise.resolve() : loadProviders()).then(function () {
@@ -338,7 +339,11 @@
   oauthButtons.forEach(function (btn) {
     btn.addEventListener("click", function () { startSignIn(btn.getAttribute("data-provider")); });
   });
-  window.addEventListener("pageshow", function () { setBusy(false); }); // back button
+  window.addEventListener("pageshow", function (event) { // back button
+    setBusy(false);
+    var secondStep = document.getElementById("sign-in-options").hidden;
+    if (event.persisted && secondStep) window.location.reload(); // it may be over by now
+  });
 
   function saveDraft() {
     try {
@@ -349,9 +354,18 @@
     } catch (error) { /* private mode: they type it again */ }
   }
 
+  function forgetDraft() {
+    try { window.sessionStorage.removeItem(DRAFT_KEY); } catch (error) { /* there is none */ }
+  }
+
+  /** The form of the last attempt in this tab, or null if that wasn't a sign-up. */
+  function readDraft() {
+    try { return JSON.parse(window.sessionStorage.getItem(DRAFT_KEY)); } catch (error) { return null; }
+  }
+
   function restoreDraft() {
     try {
-      var draft = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY));
+      var draft = readDraft();
       if (!draft) return;
       handleInput.value = draft.handle;
       acceptTerms.checked = draft.terms;
@@ -372,8 +386,15 @@
 
   var connecting = false; // a logged-in creator adding an account: back to the welcome page, not the login form
 
+  /** Resolves when the step is on screen, or the reason why not. */
   function openPendingStep() {
-    api.get("/auth/pending").then(function (pending) {
+    if (stepAccount.hidden && stepCode.hidden) { // just arrived: no sign-in buttons that would start a second one
+      showStep("loading");
+      eyebrowText.textContent = "One more step";
+      authTitle.textContent = "Almost there";
+      authLede.textContent = "One moment...";
+    }
+    return api.get("/auth/pending").then(function (pending) {
       connecting = pending.mode === "connect";
       showStep(pending.step);
       eyebrowText.textContent = "One more step";
@@ -387,7 +408,7 @@
           button.className = "pc-choice";
           button.textContent = account.username ? "@" + account.username : "Account " + account.id;
           button.addEventListener("click", function () {
-            finishStep("/auth/pending/account", { account_id: account.id }, accountChoices.querySelectorAll("button"));
+            finishStep("/auth/pending/account", { account_id: account.id }, stepAccount.querySelectorAll("button"));
           });
           accountChoices.appendChild(button);
         });
@@ -397,6 +418,11 @@
         codeInput.focus();
       }
     }).catch(function (error) {
+      if (error.code === "session_expired") return startOver(error.code);
+      if (stepAccount.hidden && stepCode.hidden) {
+        showStep(null);
+        setMode("login", true); // ?step= stays, so that reloading tries again
+      }
       showStatus(api.message(error.code), "error");
     });
   }
@@ -408,10 +434,10 @@
       function (answer) {
         if (/^\/login\//.test(answer.next)) {
           codeInput.value = "";
-          openPendingStep(); // a code comes after choosing the account
-        } else {
-          api.go(answer.next);
+          return openPendingStep(); // a code comes after choosing the account
         }
+        api.go(answer.next);
+        return new Promise(function () {}); // the buttons stay off while the next page loads
       },
       function (error) {
         if (error.code === "session_expired") return startOver(error.code);
@@ -475,7 +501,8 @@
   // Start: #signup or #login, ?error=<code> after a failed sign-in, ?step=... when one more step is needed.
   var query = new URLSearchParams(window.location.search);
   var urlError = query.get("error");
-  var signingUp = query.get("mode") === "signup" || window.location.hash.toLowerCase() === "#signup";
+  var signingUp = query.get("mode") === "signup" || window.location.hash.toLowerCase() === "#signup" ||
+    Boolean(urlError && readDraft()); // after 10 minutes at Google or Meta, the server no longer knows
   setMode(signingUp ? "signup" : "login", true);
   if (urlError) {
     if (signingUp) restoreDraft();

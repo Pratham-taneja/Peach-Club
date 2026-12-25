@@ -303,7 +303,7 @@ Cookie sessions + `SameSite=Lax` protect cross-site POSTs only partly. For every
   so nobody can probe which IDs exist.
 - **Rate limits** (Redis fixed window, keyed by IP or creator):
   - handle availability: 30/min per IP
-  - auth start: 20/min per IP
+  - auth start: 100/min per IP (raised from 20 on 2026-12-25: one address can be a whole mobile network)
   - manual sync: 1/hour per account
   - default for authenticated endpoints: 120/min per creator
 - **CORS:** explicit allow-list from `CORS_ORIGINS`, `allow_credentials=True`, never `*`.
