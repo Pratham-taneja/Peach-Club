@@ -98,7 +98,7 @@ def test_app_without_redis_has_no_sessions_and_still_rate_limits() -> None:
     assert int(blocked.headers["retry-after"]) >= 1
 
 
-def test_unreachable_redis_means_not_ready_and_login_again_but_never_500() -> None:
+def test_unreachable_redis_means_not_ready_and_try_again_but_never_500() -> None:
     # Nothing listens on port 1. The database is configured but never reached: the session lookup fails first.
     unreachable = make_settings(redis_url="redis://127.0.0.1:1/0", database_url="postgresql://u:p@127.0.0.1:1/db")
     app = create_app(unreachable)
@@ -121,8 +121,8 @@ def test_unreachable_redis_means_not_ready_and_login_again_but_never_500() -> No
         client.cookies.set("pc_session", "some-token")
         for _ in range(20):
             response = client.get("/api/v1/_test/me")
-            assert response.status_code == 401
-            assert response.json()["error"]["code"] == "not_authenticated"
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "service_unavailable"
         client.cookies.clear()
         assert client.get("/api/v1/_test/limited").status_code == 200  # in-memory fallback
         assert time.monotonic() - started < 3  # the circuit keeps 20 requests from each waiting on Redis

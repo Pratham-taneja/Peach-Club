@@ -75,13 +75,13 @@ def _classify(status: int, body: Mapping[str, Any]) -> tuple[ErrorKind, str | No
     reason = None if code is None else f"meta_{code}" if subcode is None else f"meta_{code}_{subcode}"
     if "appsecret_proof" in str(error.get("message")):
         return ErrorKind.MISCONFIGURED, "wrong_app_secret"
-    if code == 190:
+    if code in {102, 190}:  # the token ended or was revoked
         return ErrorKind.AUTH, reason
     if code == 4:  # the limit of our whole app
         return ErrorKind.QUOTA_EXHAUSTED, reason
     if code in _USER_RATE_LIMITS:
         return ErrorKind.RATE_LIMITED, reason
-    if code == 2 or error.get("is_transient") is True:
+    if code in {1, 2} or error.get("is_transient") is True:  # "possibly a temporary issue", "temporary issue"
         return ErrorKind.UNAVAILABLE, reason
     return classify_status(status, body)[0], reason
 
@@ -95,7 +95,9 @@ def _classify_exchange(status: int, body: Mapping[str, Any]) -> tuple[ErrorKind,
         or error.get("error_subcode") == WRONG_REDIRECT_SUBCODE
         or "client secret" in str(error.get("message"))
     )
-    return (ErrorKind.MISCONFIGURED if ours and kind is not ErrorKind.UNAVAILABLE else kind), reason
+    # A wrong client secret has code 1, like temporary trouble, so the kind can't tell them apart.
+    temporary = status >= 500 or error.get("is_transient") is True
+    return (ErrorKind.MISCONFIGURED if ours and not temporary else kind), reason
 
 
 _INSTAGRAM = Service(Platform.INSTAGRAM, "instagram", _classify)
@@ -286,8 +288,10 @@ class InstagramProvider:
                     raise
                 body = await self._post_insights(access_token, entry, FALLBACK_POST_METRICS)
         except ProviderError as error:
-            server_error = error.kind is ErrorKind.UNAVAILABLE and (error.status_code or 0) >= 500
-            if error.kind is ErrorKind.REJECTED or server_error:
+            # Meta answered about this post, if only to say "try later", often as a 400. No answer at all (a timeout,
+            # an open circuit) concerns every post.
+            answered = error.kind is ErrorKind.UNAVAILABLE and (error.status_code or 0) >= 400
+            if error.kind is ErrorKind.REJECTED or answered:
                 return error
             raise
         return _to_post(entry, _insight_values(body))

@@ -3,7 +3,8 @@
 Redis holds sessions and rate-limit counters. When it is unreachable:
 
 - the rate limiter falls back to per-process counters (``app/core/rate_limit.py``);
-- session lookups fail with "please log in again" (``app/modules/auth/deps.py``), never a 500.
+- everything that needs a session answers "please try again" (503, ``app/core/errors.py``), never a 500. The sessions
+  themselves are still there afterwards.
 
 :class:`RedisCircuit` keeps an outage from slowing every request: after one failure, callers skip Redis for a few
 seconds instead of each waiting out the socket timeout. Readiness always probes Redis directly.

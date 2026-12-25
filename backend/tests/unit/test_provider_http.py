@@ -101,9 +101,11 @@ async def test_single_use_requests_are_never_repeated(http: ProviderHttp) -> Non
 
 @respx.mock
 async def test_short_retry_after_is_respected(http: ProviderHttp, sleeps: Sleeps) -> None:
-    respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"retry-after": "3"}), OK])
-    await http.request(SERVICE, "GET", URL)
-    assert sleeps == [3]
+    respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"retry-after": "3"}), OK] * 5)
+    for _ in range(5):
+        await http.request(SERVICE, "GET", URL)
+    assert all(3 < seconds < 4 for seconds in sleeps)
+    assert len(set(sleeps)) == 5  # not all at the same moment
 
 
 @respx.mock

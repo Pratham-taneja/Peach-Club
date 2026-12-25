@@ -43,7 +43,7 @@ from tests.conftest import make_settings
 from tests.db import DatabaseUrls
 
 SITE = "http://localhost:5173"
-OURS = {"sec-fetch-site": "same-site"}
+OURS = {"sec-fetch-site": "same-site", "referer": SITE + "/"}  # what browsers send from our pages
 CSRF = {"X-PeachClub-Client": "web", "Origin": SITE}
 KEY = "dGVzdC1rZXktdGVzdC1rZXktdGVzdC1rZXktdGVzdC0="  # 32 bytes, test only
 
@@ -466,7 +466,9 @@ def test_kill_switches_apply_on_the_way_out_and_back(world: World) -> None:
 @pytest.mark.parametrize(
     ("headers", "allowed"),
     [
-        ({"sec-fetch-site": "same-site"}, True),
+        ({"sec-fetch-site": "same-site", "referer": SITE + "/"}, True),
+        ({"sec-fetch-site": "same-site", "referer": "http://blog.localhost:5173/"}, False),  # a hacked subdomain
+        ({"sec-fetch-site": "same-site"}, False),  # which can also hide where it is
         ({"sec-fetch-site": "same-origin"}, True),
         ({"sec-fetch-site": "cross-site", "referer": SITE + "/login/"}, False),
         ({"sec-fetch-site": "none"}, False),
@@ -490,9 +492,59 @@ def test_unknown_platforms_are_404(world: World) -> None:
 
 
 def test_too_many_tries(world: World) -> None:
-    pages = [world.start(mode="login").headers["location"] for _ in range(21)]
-    assert all("platform.example" in location for location in pages[:20])
-    assert pages[20] == f"{SITE}/login/?error=rate_limited"
+    # One address can be a whole mobile network, or everyone at an event, so this is not a limit per person.
+    pages = [world.start(mode="login").headers["location"] for _ in range(101)]
+    assert all("platform.example" in location for location in pages[:100])
+    assert pages[100] == f"{SITE}/login/?error=rate_limited"
+
+
+def test_one_waiting_sign_in_cannot_use_up_the_tries_of_others_on_the_same_network(world: World) -> None:
+    world.instagram.accounts = [person(), person()]
+    query = {"mode": "signup", "handle": "same-network", "lanes": "food", "accept_terms": "1"}
+    neighbour = new_browser(world)
+    for browser in (world, neighbour):
+        assert page(browser.back(browser.start(**query))) == "/login/?step=account"
+    answers = [world.client.get("/api/v1/auth/pending").status_code for _ in range(31)]
+    assert answers == [200] * 30 + [429]
+    assert neighbour.client.get("/api/v1/auth/pending").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ({"mode": "connect"}, "/welcome/?error=state_mismatch"),
+        (
+            {"mode": "signup", "handle": "keep-my-form", "lanes": "food", "accept_terms": "1"},
+            "/login/?error=state_mismatch&mode=signup",
+        ),
+        ({"mode": "login"}, "/login/?error=state_mismatch"),
+    ],
+)
+def test_a_failed_return_goes_back_to_where_the_creator_was(world: World, query: dict[str, str], expected: str) -> None:
+    world.sign_up(person())
+    started = world.start(**query)
+    assert page(world.back(started, state="other")) == expected
+
+
+def test_a_tampered_cookie_does_not_choose_the_page(world: World) -> None:
+    world.sign_up(person())
+    started = world.start(mode="connect")
+    signed = world.client.cookies[OAUTH_COOKIE]
+    world.client.cookies.clear()
+    world.client.cookies.set(OAUTH_COOKIE, signed[:-4] + "AAAA")
+    assert page(world.back(started)) == "/login/?error=state_mismatch"
+
+
+def test_redis_down_on_the_way_back_keeps_a_connecting_creator_on_their_page(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def down(*_: object) -> None:
+        raise RedisConnectionError("down")
+
+    world.sign_up(person())
+    started = world.start(mode="connect")
+    monkeypatch.setattr(world.client.app.state.sessions, "get", down)  # type: ignore[attr-defined]
+    assert page(world.back(started)) == "/welcome/?error=service_unavailable"
 
 
 def test_redis_down_is_a_friendly_page(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -654,9 +706,13 @@ def test_logout(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
         raise RedisConnectionError("down")
 
     world.sign_up(person())
+    world.instagram.accounts = [person(), person()]
+    world.back(world.start(mode="connect"))
+    assert len(world.redis("KEYS", "pc:pending:*")) == 1
     monkeypatch.setattr(world.client.app.state.sessions, "delete", down)  # type: ignore[attr-defined]
     assert world.post("/auth/logout").status_code == 204
     assert SESSION_COOKIE not in world.client.cookies  # this device is logged out either way
+    assert world.redis("KEYS", "pc:pending:*") == []  # one failure doesn't keep the other from being deleted
 
 
 def test_lanes_can_change_but_the_handle_cannot(world: World) -> None:

@@ -46,13 +46,23 @@
   }
 
   function copy(button, text) {
-    var label = button.textContent;
-    navigator.clipboard.writeText(text).then(
+    var label = button.dataset.label = button.dataset.label || button.textContent; // not "Copied", on a second click
+    var copied = navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(); // some in-app browsers
+    copied.then(
       function () { button.textContent = "Copied"; },
       function () { button.textContent = "Select and copy it"; }
     ).then(function () {
       setTimeout(function () { button.textContent = label; }, 2000);
     });
+  }
+
+  /** Nothing secret stays in the page once it isn't needed: the next person at this computer could find it. */
+  function forgetSecrets() {
+    ["setup-key", "codes"].forEach(function (id) { el(id).textContent = ""; });
+    ["setup-code", "ask-code"].forEach(function (id) { el(id).value = ""; });
+    ["copy-key", "copy-codes"].forEach(function (id) { el(id).onclick = null; });
+    URL.revokeObjectURL(el("download-codes").href);
+    ["open-app", "download-codes"].forEach(function (id) { el(id).removeAttribute("href"); });
   }
 
   /* ---- Page ------------------------------------------------------------------------------------------------- */
@@ -119,10 +129,14 @@
   el("retry").addEventListener("click", function () { showStatus(""); load(); });
 
   el("log-out").addEventListener("click", function () {
-    run(el("log-out").parentNode, api.post("/auth/logout").then(function () { api.go("/login/"); }));
+    run(el("log-out").parentNode, api.post("/auth/logout").then(api.leave));
   });
 
-  // Back button after logging out: browsers may show a copy of the old page.
+  // Back button after logging out: browsers may show a copy of the page as it was left. So leave it empty.
+  window.addEventListener("pagehide", function () {
+    forgetSecrets();
+    el("content").hidden = true;
+  });
   window.addEventListener("pageshow", function (event) {
     if (event.persisted) window.location.reload();
   });
@@ -137,7 +151,7 @@
 
   function showCodes(codes) {
     var text = codes.join("\n") + "\n";
-    el("codes").textContent = "";
+    forgetSecrets(); // the setup key, or the codes these replace
     codes.forEach(function (code) {
       var item = document.createElement("li");
       item.textContent = code;
@@ -154,7 +168,6 @@
       el("setup-key").textContent = setup.secret.match(/.{1,4}/g).join(" ");
       el("copy-key").onclick = function () { copy(el("copy-key"), setup.secret); };
       el("open-app").href = setup.uri;
-      el("setup-code").value = "";
       showPanel("setup");
     }));
   });
@@ -164,7 +177,6 @@
     var code = el("setup-code").value.trim();
     if (!code) return el("setup-code").focus();
     run(el("two-factor-setup"), api.post("/me/two-factor/confirm", { code: code }).then(function (answer) {
-      el("setup-key").textContent = "";
       showCodes(answer.recovery_codes);
       showStatus("Two-factor authentication is on. Your other devices were logged out.", "success");
     }));
@@ -190,6 +202,7 @@
     if (!code) return el("ask-code").focus();
     run(el("two-factor-ask"), api.post("/me/two-factor/" + asking, { code: code }).then(function (answer) {
       if (answer) return showCodes(answer.recovery_codes);
+      forgetSecrets();
       me.two_factor = { enabled: false, recovery_codes_left: 0 };
       showPanel("off");
       showStatus("Two-factor authentication is off.", "success");
@@ -198,13 +211,15 @@
 
   document.querySelectorAll("[data-close]").forEach(function (button) {
     button.addEventListener("click", function () {
-      el("codes").textContent = "";
+      forgetSecrets();
       showStatus("");
       showPanel(me.two_factor.enabled ? "on" : "off");
     });
   });
 
   /* ---- Start: notes from the sign-in, in the address -------------------------------------------------------------- */
+
+  try { window.sessionStorage.removeItem("pc-signup-draft"); } catch (error) { /* the login page's form: done with it */ }
 
   var query = new URLSearchParams(window.location.search);
   if (query.get("error")) showError({ code: query.get("error") });

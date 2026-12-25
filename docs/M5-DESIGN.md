@@ -7,8 +7,8 @@ Approved by the owner on 2026-12-24, reviewed by Gemini Helium the same day (sec
 | Method and path | Needs | Purpose |
 |---|---|---|
 | GET `/creators/handles/{handle}/availability` | nothing; 30/min per IP | Is this handle free? |
-| GET `/auth/{platform}/start` | nothing; 20/min per IP | `mode` = `signup`, `login` or `connect`. Redirects to Google or Meta |
-| GET `/auth/{platform}/callback` | signed state cookie; 30/min per IP | Google or Meta sends the creator back here |
+| GET `/auth/{platform}/start` | nothing; 100/min per IP | `mode` = `signup`, `login` or `connect`. Redirects to Google or Meta |
+| GET `/auth/{platform}/callback` | signed state cookie; 150/min per IP | Google or Meta sends the creator back here |
 | GET `/auth/pending` | pending cookie | What is left to do: choose an account, or enter a code |
 | DELETE `/auth/pending` | pending cookie, CSRF | Give up. Keeps the session of a creator who was connecting an account |
 | POST `/auth/pending/account` | pending cookie, CSRF | Choose one of several shared Instagram accounts |
@@ -17,7 +17,12 @@ Approved by the owner on 2026-12-24, reviewed by Gemini Helium the same day (sec
 | GET, PATCH `/me` | session | Profile and connected accounts; change lanes. The handle can't change |
 | POST `/me/two-factor/setup`, `/confirm`, `/disable`, `/recovery-codes` | session, CSRF | Turn 2FA on or off, replace recovery codes |
 
-`start` and `callback` are page visits, so every failure is a redirect to `/login/?error=<code>`, never JSON.
+`/auth/pending*` allow 30/min per unfinished sign-in, and 300/min per IP. Limits per IP are high because a whole mobile
+network, or everyone at an event, can share one address. Guessing codes has its own, much lower limit per creator (section 4).
+
+`start` and `callback` are page visits, so every failure is a redirect to a page that explains it, never JSON:
+`/login/?error=<code>`, or `/welcome/?error=<code>` for someone who was connecting an account. If the attempt itself can't be
+read any more, the state cookie still says which, as long as our signature on it is valid.
 
 ## 2. Cookies
 
@@ -34,8 +39,8 @@ Approved by the owner on 2026-12-24, reviewed by Gemini Helium the same day (sec
 
 ## 3. Sign-in
 
-1. `start` checks the kill switches. `signup` and `connect` must come from a click on our own site (`Sec-Fetch-Site`,
-   or the referrer in old browsers), so a link elsewhere can't pick a handle or accept the Terms for someone. For `signup` also the handle, 1 to 3 lanes and `accept_terms=1` ("I'm 18 or older and
+1. `start` checks the kill switches. `signup` and `connect` must come from a click on our own site (`Sec-Fetch-Site`
+   and the referrer, since `same-site` also covers other subdomains), so a link elsewhere can't pick a handle or accept the Terms for someone. For `signup` also the handle, 1 to 3 lanes and `accept_terms=1` ("I'm 18 or older and
    agree to the Terms and Privacy Policy"). It signs `{state, platform, mode, handle, lanes, terms, session hash}`
    into the cookie. YouTube also gets a PKCE challenge; the verifier is `HMAC(SECRET_KEY, state)`, so it is never stored.
 2. `callback` always deletes the state cookie, verifies it, and checks the kill switches again. It then exchanges the code, checks
@@ -88,10 +93,10 @@ Approved by the owner on 2026-12-24, reviewed by Gemini Helium the same day (sec
 
 | Down | Result |
 |---|---|
-| Redis | No new log-ins (`service_unavailable`); existing sessions are asked to log in again; never a 500 |
+| Redis | No new log-ins (`service_unavailable`); logged-in creators are asked to try again (503); never a 500. Sessions are still there afterwards |
 | Postgres | `service_unavailable`; nothing half-saved, because sign-up is one transaction |
 | Google or Meta | `platform_unavailable`; the other platform keeps working |
-| API | The login page says so within 3 s (plan F1) and doesn't send anyone into a broken flow |
+| API | The login page says so within 8 s (plan F1) and doesn't send anyone into a broken flow |
 
 ## 7. Design review (Gemini Helium, 2026-12-24)
 
@@ -113,13 +118,44 @@ Twelve findings on the design; the code itself still has to be reviewed.
 ### Code review, first part (2026-12-24)
 
 Helium read `oauth.py`, `two_factor.py` and `accounts.py` (all its weekly allowance had room for): one finding, no way
-around the log-in or 2FA. Still to be read by it: the router, cookies and sessions, the connectors and the pages.
+around the log-in or 2FA. The rest followed a day later, below.
 
 | Finding | Answer |
 |---|---|
 | Helium: choosing between several YouTube channels can crash (`ConsentNeededError`) | **Can't happen**: Google returns the one channel the creator picked, and Instagram never needs that step. To be handled if a platform ever does both |
 | Claude: with Redis down, JSON endpoints answered 500 | **Fixed**: 503 `service_unavailable` |
 | Claude: "Start over" while connecting a second account logged the creator out | **Fixed**: `DELETE /auth/pending` |
+
+### Code review, the rest (2026-12-25)
+
+Helium read the router, cookies and sessions, creators module, migration, connectors and pages: 24 findings, none of high
+severity. 17 were real and are fixed (some share a row); for the backend each with a test that failed first.
+
+| Finding | Answer |
+|---|---|
+| Limits per IP lock out creators who share an address | **Fixed**: higher limits per IP, and one per unfinished sign-in |
+| Another subdomain could start a sign-up or connect | **Fixed**: `same-site` also needs our referrer. The CDN has to pass `Referer` on |
+| Redis down: 401 "log in again", which needs Redis too | **Fixed**: 503 (plan F4 changed) |
+| An early failure while connecting led to the login page | **Fixed**, for sign-ups too: they get their form back |
+| Ended sessions stayed listed per creator for ever | **Fixed**: each log-in removes them |
+| Logging out: one failed deletion skipped the other | **Fixed** |
+| Meta code 102 (session ended) and 1 (temporary) misread | **Fixed**, as in Meta's error table. A wrong app secret also has code 1 and still counts as our mistake |
+| One post's temporary error, sent as HTTP 400, failed the whole sync | **Fixed**: counts as one broken post |
+| Equal `Retry-After` made workers retry in step | **Fixed**: jitter on top |
+| 3 s was short for the first request on a slow phone | **Fixed**: 8 s. "Opens soon" stays until the API is live (launch checklist) |
+| Back button after logging out could show recovery codes | **Fixed**: the page is emptied when left |
+| The setup key and codes stayed in the page after use | **Fixed**: removed when done, cancelled or closed |
+| Buttons worked again too early after choosing an account | **Fixed** |
+| Error pages that aren't JSON read as "you're offline" | **Fixed** where readable. Usually the browser hides them, so the text no longer blames the connection only |
+| Sign-in buttons were usable while the second step loaded; `?step=` stayed | **Fixed** |
+| Copy buttons: no clipboard in some in-app browsers; "Copied" could stay | **Fixed** |
+| `confirm` reads the session cookie again | **No problem**: only the browser name and IP are taken from it |
+| Migration 0002 has no `lock_timeout` | **Not so**: `migrations/env.py` sets 5 s for all |
+| Instagram profile id isn't compared | **No problem**: we ask for that id, from Meta's own list |
+| YouTube `insufficientPermissions` isn't "reconnect" | **No problem**: missing permissions are already refused at sign-in |
+| YouTube audience asks for `channel==MINE` | **No problem**: a token covers one channel, and the profile check comes first |
+| Instagram `expires_in: 0` read as "never" | **Intended**, and tested |
+| "Wait 0 minutes" | **Can't happen**: our API always sends at least one second |
 
 ## 8. Not tried yet
 

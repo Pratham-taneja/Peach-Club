@@ -6,9 +6,7 @@ import uuid
 from http import HTTPStatus
 from typing import Annotated
 
-import structlog
 from fastapi import Depends, Request, Response
-from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -19,8 +17,6 @@ from app.core.security import SessionStore, verify_csrf
 from app.db.session import get_session
 from app.modules.auth.context import CurrentSession
 from app.modules.creators.models import Creator
-
-log = structlog.get_logger(__name__)
 
 
 def extract_session_token(request: Request) -> tuple[str, bool]:
@@ -53,13 +49,9 @@ async def current_creator(
     if sessions is None:
         raise AppError(ErrorCode.NOT_AUTHENTICATED, "Please log in.", HTTPStatus.UNAUTHORIZED)
 
-    try:
-        loaded = await sessions.get(raw_token)
-    except RedisError as exc:
-        # Plan failsafe F4: Redis outage must fail gracefully to re-login, never 500.
-        log.warning("session_store_unavailable", error_type=type(exc).__name__)
-        raise AppError(ErrorCode.NOT_AUTHENTICATED, "Please log in again.", HTTPStatus.UNAUTHORIZED) from None
-
+    # While Redis is down this raises RedisError, answered with 503 (plan failsafe F4). Not 401: the session still
+    # exists, and logging in again would need Redis too.
+    loaded = await sessions.get(raw_token)
     if loaded is None:
         raise AppError(ErrorCode.NOT_AUTHENTICATED, "Please log in.", HTTPStatus.UNAUTHORIZED)
 
