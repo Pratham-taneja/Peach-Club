@@ -102,7 +102,7 @@ async def test_concurrent_migrate_waits_for_the_advisory_lock(
             await asyncio.wait_for(upgrade, 10)  # then proceeds; already at head, so it changes nothing
     finally:
         await engine.dispose()
-    assert await admin.fetchval("SELECT version_num FROM alembic_version") == "0002"
+    assert await admin.fetchval("SELECT version_num FROM alembic_version") == "0003"
 
 
 # --- Roles and privileges (spec 8.2) -----------------------------------------------------------------------------
@@ -133,7 +133,7 @@ async def test_app_role_cannot_change_schema_flags_or_history(app_conn: asyncpg.
 
 async def test_app_role_can_read_flags_and_schema_version(app_conn: asyncpg.Connection) -> None:
     assert await app_conn.fetchval("SELECT count(*) FROM feature_flags") == 4
-    assert await app_conn.fetchval("SELECT version_num FROM alembic_version") == "0002"
+    assert await app_conn.fetchval("SELECT version_num FROM alembic_version") == "0003"
 
 
 # --- Constraints and cascades ------------------------------------------------------------------------------------
@@ -290,7 +290,7 @@ async def test_schema_gate_passes_at_head_and_for_newer_unknown_revisions(
         await admin.execute("UPDATE alembic_version SET version_num = 'from-a-newer-release'")
         await SchemaGate(database).check()
     finally:
-        await admin.execute("UPDATE alembic_version SET version_num = '0002'")
+        await admin.execute("UPDATE alembic_version SET version_num = '0003'")
         await database.dispose()
 
 
@@ -303,7 +303,7 @@ async def test_schema_gate_fails_on_an_unmigrated_database(
         with pytest.raises(SchemaBehindError):
             await SchemaGate(database).check()
     finally:
-        await admin.execute("INSERT INTO alembic_version (version_num) VALUES ('0002')")
+        await admin.execute("INSERT INTO alembic_version (version_num) VALUES ('0003')")
         await database.dispose()
 
 

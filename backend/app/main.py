@@ -31,11 +31,13 @@ from app.core.redis import RedisCircuit, check_redis_readiness, create_redis_cli
 from app.core.security import SessionStore
 from app.db.schema import SchemaGate
 from app.db.session import Database, app_credentials
+from app.modules.auth.router import leaving_router, two_factor_router
 from app.modules.auth.router import router as auth_router
-from app.modules.auth.router import two_factor_router
 from app.modules.creators.router import router as creators_router
 from app.modules.health.router import router as health_router
 from app.modules.social.providers import open_providers
+from app.modules.social.router import router as social_router
+from app.modules.webhooks.router import router as webhooks_router
 
 API_PREFIX = "/api/v1"
 
@@ -108,7 +110,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     _add_middleware(app, settings, security_headers)
 
     api = APIRouter(prefix=API_PREFIX)
-    for router in (health_router, auth_router, two_factor_router, creators_router):
+    for router in (
+        health_router,
+        auth_router,
+        two_factor_router,
+        leaving_router,
+        creators_router,
+        social_router,
+        webhooks_router,
+    ):
         api.include_router(router)
     app.include_router(api)
     return app

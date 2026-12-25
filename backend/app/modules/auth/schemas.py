@@ -56,3 +56,20 @@ class TwoFactorSetup(BaseModel):
 
 class RecoveryCodes(BaseModel):
     recovery_codes: list[str] = Field(description="Shown once. Each works once.")
+
+
+class Disconnect(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str | None = Field(None, max_length=60, description="6-digit or recovery code. Needed while 2FA is on.")
+
+
+class DeleteCreator(Disconnect):
+    handle: str = Field(max_length=40, description="The creator's own handle, typed to confirm.")
+
+
+class AccessLeft(BaseModel):
+    access_left: list[Platform] = Field(
+        description="Our copy is erased. On these platforms we may still be listed as an app with access: the creator "
+        "can remove that in the platform's own settings."
+    )

@@ -124,6 +124,16 @@ async def use_code(ctx: AuthContext, creator_id: uuid.UUID, raw: str) -> None:
         raise _wrong_code()
 
 
+async def require_code(ctx: AuthContext, creator_id: uuid.UUID, code: str | None) -> None:
+    """For sensitive changes: nothing to do while 2FA is off."""
+    async with ctx.db() as db:
+        if await db.get(CreatorTwoFactor, creator_id) is None:
+            return
+    if not code:
+        raise AppError(ErrorCode.INVALID_CODE, "Please enter a code from your authenticator app.")
+    await use_code(ctx, creator_id, code)
+
+
 async def turn_off(ctx: AuthContext, creator_id: uuid.UUID, code: str) -> None:
     await use_code(ctx, creator_id, code)
     async with ctx.db() as db:

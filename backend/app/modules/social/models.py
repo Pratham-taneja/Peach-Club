@@ -24,6 +24,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     Text,
     UniqueConstraint,
     func,
@@ -48,6 +49,15 @@ class SocialAccount(TimestampMixin, Base):
         CheckConstraint(f"status IN {ACCOUNT_STATUSES}", name="status"),
         # The scheduler's claim query (plan F8): due, active accounts, most overdue first.
         Index("ix_social_accounts_due", "next_sync_at", postgresql_where=text("status = 'active'")),
+        # M6: the same per platform and priority, so a paused platform's waiting accounts don't slow the other one.
+        Index(
+            "ix_social_accounts_claim",
+            "platform",
+            text("sync_priority DESC"),
+            "next_sync_at",
+            postgresql_where=text("status = 'active'"),
+        ),
+        Index("ix_social_accounts_delete_after", "delete_after", postgresql_where=text("delete_after IS NOT NULL")),
         # refresh_expiring_tokens (spec section 11) scans by expiry.
         Index("ix_social_accounts_token_expiry", "token_expires_at", postgresql_where=text("status = 'active'")),
     )
@@ -60,7 +70,8 @@ class SocialAccount(TimestampMixin, Base):
     display_name: Mapped[str | None] = mapped_column(Text)
     avatar_url: Mapped[str | None] = mapped_column(Text)
     # Always ciphertext from TokenCipher (spec section 8.3, M3). Never put these in a response schema.
-    access_token_enc: Mapped[str] = mapped_column(Text)
+    # Empty once the account is disconnected or access was withdrawn.
+    access_token_enc: Mapped[str | None] = mapped_column(Text)
     refresh_token_enc: Mapped[str | None] = mapped_column(Text)
     token_expires_at: Mapped[datetime | None]
     token_refreshed_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -71,6 +82,13 @@ class SocialAccount(TimestampMixin, Base):
     next_sync_at: Mapped[datetime] = mapped_column(server_default=func.now())
     sync_lease_until: Mapped[datetime | None]
     sync_attempt_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
+    # M6 (docs/M6-DESIGN.md sections 2 and 5).
+    sync_priority: Mapped[int] = mapped_column(SmallInteger, server_default="2")  # 2 first sync, 1 "Update now", 0
+    sync_failures: Mapped[int] = mapped_column(Integer, server_default="0")  # in a row
+    sync_requested_at: Mapped[datetime | None]  # "Update now" was pressed
+    sync_problem: Mapped[str | None] = mapped_column(Text)  # short code of the last failure
+    connected_at: Mapped[datetime] = mapped_column(server_default=func.now())  # last sign-in, not token refresh
+    delete_after: Mapped[datetime | None]  # when the purge erases what we collected
 
 
 class MetricSnapshot(Base):
@@ -137,3 +155,26 @@ class ProviderQuotaUsage(Base):
     quota_day: Mapped[date] = mapped_column(Date, primary_key=True)
     units_used: Mapped[int] = mapped_column(Integer, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class DeletionRequest(TimestampMixin, Base):
+    """Someone removed PeachClub at Meta, or asked Meta to have their data deleted (docs/M6-DESIGN.md section 4)."""
+
+    __tablename__ = "deletion_requests"
+    __table_args__ = (
+        CheckConstraint("kind IN ('deauthorize', 'deletion')", name="kind"),
+        CheckConstraint(f"platform IN {PLATFORMS}", name="platform"),
+        Index(
+            "ix_deletion_requests_social_account_id",
+            "social_account_id",
+            postgresql_where=text("completed_at IS NULL"),
+        ),
+    )
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)  # random; the only thing the status page asks for
+    kind: Mapped[str] = mapped_column(Text)
+    platform: Mapped[str] = mapped_column(Text)
+    request_hash: Mapped[str] = mapped_column(Text, unique=True)  # keyed, so a repeat finds its code
+    person_id: Mapped[str | None] = mapped_column(Text)  # only while nobody matched it; erased when done
+    social_account_id: Mapped[uuid.UUID | None] = mapped_column(UUID)  # no foreign key: outlives the account
+    completed_at: Mapped[datetime | None]

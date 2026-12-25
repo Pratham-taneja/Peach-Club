@@ -43,6 +43,7 @@ from app.modules.social.providers.http import ProviderHttp, Service, classify_st
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - a URL, not a secret
+REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 DATA_API = "https://www.googleapis.com/youtube/v3"
 REPORTS_URL = "https://youtubeanalytics.googleapis.com/v2/reports"
 
@@ -88,6 +89,7 @@ def _classify_token(status: int, body: Mapping[str, Any]) -> tuple[ErrorKind, st
 
 # Separate breakers: a used-up data quota must not block token refreshes, nor audience reports block either.
 _TOKENS = Service(Platform.YOUTUBE, "youtube_oauth", _classify_token)
+_REVOKE = Service(Platform.YOUTUBE, "youtube_revoke", _classify_token, any_answer=True)
 _DATA = Service(Platform.YOUTUBE, "youtube", _classify_api)
 _ANALYTICS = Service(Platform.YOUTUBE, "youtube_analytics", _classify_api)
 
@@ -156,6 +158,17 @@ class YouTubeProvider:
             raise ProviderError(self.platform, ErrorKind.AUTH, reason="no_refresh_token")
         form = {"grant_type": "refresh_token", "refresh_token": token_set.refresh_token}
         return await self._token_request(form, previous=token_set)
+
+    async def revoke(self, token_set: TokenSet) -> bool:
+        """Ends our access to the whole Google account, so also to any other channel of it."""
+        try:
+            await self._http.request(
+                _REVOKE, "POST", REVOKE_URL, form={"token": token_set.refresh_token or token_set.access_token}
+            )
+        except ProviderError as error:
+            if error.reason != "invalid_token":  # that means it ended before
+                raise
+        return True
 
     async def _token_request(
         self, form: dict[str, str], *, previous: TokenSet | None = None, retry: bool = True

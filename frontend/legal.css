@@ -97,3 +97,13 @@ body {
   flex-wrap: wrap;
   gap: 16px;
 }
+.pc-legal-status {
+  margin: 0 0 24px;
+  padding: 16px 18px;
+  border: 1px solid var(--pc-border);
+  border-radius: 14px;
+  background: var(--pc-bg-center);
+  color: var(--pc-ink);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}

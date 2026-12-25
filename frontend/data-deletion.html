@@ -55,24 +55,34 @@
   <article class="pc-legal-card">
     <span class="pc-legal-eyebrow">Legal &amp; Data Protection</span>
     <h1>Delete your data</h1>
-    <p class="pc-legal-meta">Last updated: December 24, 2026 · peach club. (<code>peachclub.live</code>) · Contact: <a href="mailto:peachclub.in@gmail.com">peachclub.in@gmail.com</a></p>
+    <p class="pc-legal-meta">Last updated: December 25, 2026 · peach club. (<code>peachclub.live</code>) · Contact: <a href="mailto:peachclub.in@gmail.com">peachclub.in@gmail.com</a></p>
+
+    <div class="pc-legal-status" id="deletion-status" role="status" aria-live="polite" hidden></div>
 
     <p>
       You can remove PeachClub's access to your accounts and have your data deleted at any time, in any of these ways.
       For what we collect and why, see our <a href="privacy.html">Privacy Policy</a>.
     </p>
 
-    <h2>1. Remove PeachClub's access from Instagram or Google</h2>
+    <h2>1. Do it yourself on your account page</h2>
+    <p>
+      <a href="login/">Log in</a> and open your account page. "Disconnect" removes one Instagram or YouTube account and the
+      data we collected from it. "Delete my account" removes everything. Our access ends right away, and the data is
+      erased within 7 days.
+    </p>
+
+    <h2>2. Remove PeachClub's access from Instagram or Google</h2>
     <ul>
-      <li><strong>Instagram:</strong> open your Meta business portfolio's settings at <a href="https://business.facebook.com/settings" rel="noopener noreferrer" target="_blank">business.facebook.com/settings</a>, find PeachClub under the connected apps, and remove it. If you can't find it, email us (section 2) and we will remove it for you.</li>
+      <li><strong>Instagram:</strong> open your Meta business portfolio's settings at <a href="https://business.facebook.com/settings" rel="noopener noreferrer" target="_blank">business.facebook.com/settings</a>, find PeachClub under the connected apps, and remove it. If you can't find it, email us (section 3) and we will remove it for you.</li>
       <li><strong>YouTube / Google:</strong> open Google's <a href="https://security.google.com/settings/security/permissions" rel="noopener noreferrer" target="_blank">security settings page</a> and remove PeachClub.</li>
     </ul>
     <p>
       Once you do, we can no longer read anything from that account. We delete its access tokens right away and the
-      data we collected from it within 7 days.
+      data we collected from it within 7 days. Your handle stays, and so does the ID of that account, so that you can still log
+      in; section 1 or 3 removes those too.
     </p>
 
-    <h2>2. Ask us to delete everything</h2>
+    <h2>3. Ask us to delete everything</h2>
     <p>
       Email <a href="mailto:peachclub.in@gmail.com?subject=Delete%20my%20PeachClub%20data">peachclub.in@gmail.com</a> with the subject
       "Delete my data", and include your PeachClub handle or the Instagram or YouTube username you connected. To protect
@@ -80,7 +90,7 @@
       you when it's done.
     </p>
 
-    <h2>3. What gets deleted</h2>
+    <h2>4. What gets deleted</h2>
     <p>
       Your profile and handle, connected accounts, access tokens, statistics, history and audience data. We keep only
       what Indian law requires us to keep, and only for as long as it requires.
@@ -99,5 +109,7 @@
   </article>
 </main>
 
+<script src="login/api.js"></script>
+<script src="data-deletion.js"></script>
 </body>
 </html>

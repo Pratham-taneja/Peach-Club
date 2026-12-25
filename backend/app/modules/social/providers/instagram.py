@@ -182,6 +182,10 @@ class InstagramProvider:
         # (business_management). We don't ask for that: the creator reconnects instead.
         raise ProviderError(self.platform, ErrorKind.AUTH, reason="token_expired")
 
+    async def revoke(self, token_set: TokenSet) -> bool:
+        """Meta has no documented way to do this for Unified login: the creator removes us in Instagram's settings."""
+        return False
+
     # --- Data ---------------------------------------------------------------------------------------------------
 
     async def list_accounts(self, access_token: str) -> list[Account]:

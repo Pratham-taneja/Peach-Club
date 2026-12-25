@@ -159,6 +159,11 @@ class Settings(BaseSettings):
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
     google_redirect_uri: str | None = None
+    # Our share of Google's 10,000 units a day; the rest is for sign-ins and retries. One sync costs 3.
+    yt_daily_units: int = Field(default=9000, ge=0)
+    # Turn on only after the owner accepted YouTube's "Analytics & Reporting" terms: then we may calculate our own
+    # numbers (engagement rates, averages) and keep them longer than 30 days (docs/M6-DESIGN.md section 6).
+    yt_reporting_terms_accepted: bool = False
 
     # --- Product rules (config, so they change without a migration) -----------------------------------------
     reserved_handles: CommaList = Field(default_factory=lambda: DEFAULT_RESERVED_HANDLES.split(","))

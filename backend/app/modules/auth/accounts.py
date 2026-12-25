@@ -5,17 +5,19 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import TokenCipher
+from app.core.errors import AppError, ErrorCode
 from app.modules.auth.models import CreatorTwoFactor
 from app.modules.creators.models import Creator
+from app.modules.social import removal, schedule
 from app.modules.social.models import SocialAccount
 from app.modules.social.providers.base import Platform, Profile, TokenSet
+from app.modules.social.tokens import token_columns
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,32 +60,41 @@ async def find_accounts(db: AsyncSession, platform: Platform, ids: Sequence[str]
     ]
 
 
-def _token_columns(tokens: TokenSet, cipher: TokenCipher) -> dict[str, Any]:
-    columns: dict[str, Any] = {
-        "access_token_enc": cipher.encrypt(tokens.access_token),
-        "token_expires_at": tokens.expires_at,
-        "token_refreshed_at": tokens.refreshed_at or func.now(),
-    }
-    if tokens.refresh_token is not None:  # otherwise the stored one stays valid
-        columns["refresh_token_enc"] = cipher.encrypt(tokens.refresh_token)
-    if tokens.scopes is not None:
-        columns["scopes"] = list(tokens.scopes)
-    return columns
+async def lock_active_creator(db: AsyncSession, creator_id: uuid.UUID) -> None:
+    """Everything that adds, removes or revives a creator's accounts takes this lock first, one after the other. So
+    nothing can be added to a creator who is being deleted, and two disconnects can't remove both last accounts."""
+    if await removal.lock_creator(db, creator_id) != "active":
+        raise AppError(ErrorCode.ACCOUNT_INACTIVE, "This account isn't active. Please contact us.")
 
 
 async def save_tokens(
     db: AsyncSession, account: KnownAccount, tokens: TokenSet, cipher: TokenCipher, *, reactivate: bool
 ) -> bool:
-    """False if the account changed hands or was disconnected meanwhile (unless ``reactivate``)."""
-    changes = _token_columns(tokens, cipher) | {"status": "active"}
-    if account.status != "active":
+    """False if the account changed hands or was disconnected meanwhile (unless ``reactivate``).
+
+    Also ends a running sync, which still has the old tokens, and calls off a planned erasing.
+    """
+    await lock_active_creator(db, account.creator_id)
+    row = await db.scalar(
+        select(SocialAccount)
+        .where(SocialAccount.id == account.id, SocialAccount.creator_id == account.creator_id)
+        .with_for_update()
+    )
+    if row is None or (row.status == "revoked" and not reactivate):
+        return False
+    changes = token_columns(tokens, cipher) | schedule.FINISHED
+    changes |= {"status": "active", "connected_at": func.now(), "delete_after": None}
+    changes |= {"sync_failures": 0, "sync_problem": None}
+    if row.status != "active":
+        nothing_yet = await removal.honour_deletion_requests(db, account.id) or row.last_synced_at is None
+        # New creators have their own share of YouTube's quota. Someone who comes back still has numbers to look at.
+        priority = schedule.FIRST if nothing_yet else schedule.REQUESTED
+        changes |= {"next_sync_at": func.now(), "sync_priority": priority}
+    elif row.sync_problem is not None:
         changes["next_sync_at"] = func.now()
-    query = update(SocialAccount).where(SocialAccount.id == account.id, SocialAccount.creator_id == account.creator_id)
-    if not reactivate:
-        query = query.where(SocialAccount.status != "revoked")
-    updated = await db.scalar(query.values(changes).returning(SocialAccount.id))
+    await db.execute(update(SocialAccount).where(SocialAccount.id == account.id).values(changes))
     await db.commit()
-    return updated is not None
+    return True
 
 
 async def create_creator(
@@ -119,6 +130,7 @@ async def add_account(
     tokens: TokenSet,
     cipher: TokenCipher,
 ) -> None:
+    await lock_active_creator(db, creator_id)
     _add(db, creator_id, platform=platform, profile=profile, tokens=tokens, cipher=cipher)
     try:
         await db.commit()
@@ -144,7 +156,7 @@ def _add(
             username=profile.username,
             display_name=profile.display_name,
             avatar_url=profile.avatar_url,
-            **_token_columns(tokens, cipher),
+            **token_columns(tokens, cipher),
         )
     )
 
