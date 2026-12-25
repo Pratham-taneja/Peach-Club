@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from http import HTTPStatus
@@ -25,12 +26,15 @@ from app.core.security import (
     oauth_state_mode,
     verify_csrf,
 )
-from app.modules.auth import oauth, service, two_factor
+from app.modules.auth import leaving, oauth, service, two_factor
 from app.modules.auth.context import PENDING_TTL_SECONDS, AuthContext, Caller, CurrentSession, auth_context
 from app.modules.auth.deps import cookie_session, current_session, limit_creator_requests
 from app.modules.auth.oauth import Next, Start
 from app.modules.auth.schemas import (
+    AccessLeft,
     ChooseAccount,
+    DeleteCreator,
+    Disconnect,
     EnterCode,
     NextPage,
     PendingAccount,
@@ -46,6 +50,7 @@ log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 two_factor_router = APIRouter(prefix="/me/two-factor", tags=["two-factor"])
+leaving_router = APIRouter(prefix="/me", tags=["leaving"])
 
 
 # Per address. One address can be a whole mobile network or an event's Wi-Fi, so these only stop floods.
@@ -378,3 +383,42 @@ async def disable(request: Request, body: EnterCode, creator: CurrentCreator) ->
 async def replace_recovery_codes(request: Request, body: EnterCode, creator: CurrentCreator) -> RecoveryCodes:
     codes = await two_factor.replace_recovery_codes(auth_context(request.app), creator.id, body.code)
     return RecoveryCodes(recovery_codes=codes)
+
+
+# --- Leaving ------------------------------------------------------------------------------------------------------
+
+
+@leaving_router.post(
+    "/social-accounts/{account_id}/disconnect",
+    summary="Disconnect an account and have its data erased",
+    description=(
+        "Needs a log-in from the last 15 minutes. Our access ends at once; the numbers are erased within 7 days, "
+        "unless the account is connected again before. The only account can't be disconnected (`last_account`)."
+    ),
+    response_model=AccessLeft,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 429, 500, 503),
+)
+async def disconnect(
+    request: Request, account_id: uuid.UUID, body: Disconnect, creator: CurrentCreator, session: Session
+) -> AccessLeft:
+    ctx = auth_context(request.app)
+    return AccessLeft(access_left=await leaving.disconnect(ctx, creator.id, account_id, session, body.code))
+
+
+@leaving_router.post(
+    "/delete",
+    summary="Delete the creator account and everything in it",
+    description=(
+        "Needs a log-in from the last 15 minutes and the typed handle. All devices are logged out at once, and "
+        "everything is erased within 7 days."
+    ),
+    response_model=AccessLeft,
+    responses=_errors,
+)
+async def delete_creator(
+    request: Request, response: Response, body: DeleteCreator, creator: CurrentCreator, session: Session
+) -> AccessLeft:
+    ctx = auth_context(request.app)
+    left = await leaving.delete_creator(ctx, creator, body.handle, session, body.code)
+    clear_cookie(response, SESSION_COOKIE, ctx.settings)
+    return AccessLeft(access_left=left)

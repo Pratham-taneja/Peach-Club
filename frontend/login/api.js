@@ -15,6 +15,7 @@ window.PeachApi = (function () {
   // Codes from backend/app/core/errors.py. Anything not listed gets the last one: codes are never shown as they are.
   var MESSAGES = {
     access_denied: "You cancelled the sign-in. Try again whenever you're ready.",
+    account_deleted: "This account is being deleted. Write to peachclub.in@gmail.com in the next days if you want to keep it.",
     account_inactive: "This account isn't active. Write to peachclub.in@gmail.com if that's a surprise.",
     account_linked_elsewhere: "That account is already linked to another peach club. profile.",
     below_ig_threshold: "You need at least 1,000 Instagram followers to join.",
@@ -26,8 +27,10 @@ window.PeachApi = (function () {
     invalid_code: "That code isn't right, or it was already used. Wait for the next one and try again.",
     invalid_handle: "Handles are 3 to 30 letters, numbers or hyphens.",
     invalid_lanes: "Pick 1 to 3 lanes.",
+    last_account: "This is your only connected account, and how you log in. Connect another one first, or delete your account.",
     login_again: "For your security, please log in again first. Then try once more.",
     missing_permissions: "Please leave all the read-only permissions ticked, so we can read your stats.",
+    needs_reconnect: "Please connect this account again first.",
     no_account: "No peach club. account uses that profile yet. Sign up to claim your handle.",
     no_instagram_account:
       "Instagram didn't share an account with us. It has to be a Professional one (Creator or Business), and you " +
@@ -35,6 +38,7 @@ window.PeachApi = (function () {
     no_youtube_channel: "That Google account has no YouTube channel. Try another one.",
     // Also when our own servers are the problem: the browser can't tell the two apart.
     offline: "We can't reach peach club. right now. Please try again in a minute, or check your connection.",
+    not_found: "That isn't here any more. Please reload the page.",
     platform_unavailable: "That platform isn't answering, or is paused for a moment. Please try again later.",
     rate_limited: "Too many tries. Please wait a little.",
     service_unavailable: "We're having a short problem. Please try again in a minute.",

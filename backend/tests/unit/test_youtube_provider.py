@@ -160,6 +160,27 @@ def test_needs_refresh_two_minutes_before_expiry(provider: YouTubeProvider, seco
     assert provider.needs_refresh(token_set(expires_at=NOW + timedelta(seconds=seconds))) is due
 
 
+@respx.mock
+@pytest.mark.parametrize("answer", [{"json": {}}, {"text": ""}])
+async def test_revoking_sends_the_refresh_token(provider: YouTubeProvider, answer: dict[str, Any]) -> None:
+    route = respx.post("https://oauth2.googleapis.com/revoke").respond(**answer)
+    assert await provider.revoke(token_set())
+    assert route.calls.last.request.content == b"token=keep"
+
+
+@respx.mock
+async def test_revoking_access_that_ended_before_is_fine(provider: YouTubeProvider) -> None:
+    respx.post("https://oauth2.googleapis.com/revoke").respond(400, json={"error": "invalid_token"})
+    assert await provider.revoke(token_set())
+
+
+@respx.mock
+async def test_a_failed_revoke_is_reported(provider: YouTubeProvider) -> None:
+    respx.post("https://oauth2.googleapis.com/revoke").respond(503)
+    with pytest.raises(ProviderError):
+        await provider.revoke(token_set())
+
+
 # --- Profile ----------------------------------------------------------------------------------------------------
 
 

@@ -54,6 +54,7 @@ class Service:
     platform: Platform
     name: str
     classify: Classifier
+    any_answer: bool = False  # a success may come without JSON
 
 
 def create_http_client() -> httpx.AsyncClient:
@@ -132,6 +133,8 @@ class ProviderHttp:
                 raise
             if response.is_success:
                 body = _json_object(response)
+                if body is None and service.any_answer:
+                    return {}
                 if body is None:
                     raise ProviderError(
                         service.platform,

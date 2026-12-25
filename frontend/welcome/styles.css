@@ -1,10 +1,13 @@
 /* Welcome page. Everything shared (colours, header, card, inputs) comes from ../login/styles.css. */
 .pc-welcome {
-  width: min(100%, 640px);
+  width: min(100%, 760px);
   margin: 0 auto;
   align-items: stretch;
 }
-.pc-welcome [hidden] { display: none; }
+.pc-welcome [hidden],
+.pc-logout[hidden] { display: none; }
+.pc-welcome a:not(.pc-plain-btn) { color: var(--pc-accent); }
+.pc-welcome .pc-status { scroll-margin: 110px 0 20px; }
 .pc-welcome__content { display: flex; flex-direction: column; gap: 30px; }
 .pc-welcome .pc-auth-title { overflow-wrap: anywhere; line-height: 1.05; }
 .pc-welcome section { padding-top: 26px; border-top: 1px solid var(--pc-border); }
@@ -56,3 +59,35 @@
   overflow-wrap: anywhere;
 }
 .pc-codes { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 20px; }
+
+/* Media kit: the card of the login page (.pc-kit-*), larger, because here people really read it. */
+.pc-welcome .pc-kit-card { padding: clamp(16px, 3vw, 26px); gap: 20px; }
+.pc-welcome .pc-kit-name { font-size: 1.2rem; font-weight: 700; color: var(--pc-ink); overflow-wrap: anywhere; }
+.pc-welcome .pc-kit-tag { font-size: 0.82rem; }
+.pc-welcome .pc-kit-kpis { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 14px; }
+.pc-welcome .pc-kit-kpi { padding: 18px; gap: 14px; border-top: 1px solid var(--pc-border); }
+.pc-kit-kpi h3 { margin: 0; display: flex; flex-direction: column; font-size: 1.02rem; font-weight: 600; }
+.pc-kit-kpi h3 small { font-size: 0.88rem; font-weight: 400; color: var(--pc-ink-soft); overflow-wrap: anywhere; }
+.pc-kit-kpi h4 { margin: 0 0 8px; font-size: 0.95rem; font-weight: 600; }
+.pc-welcome .pc-kit-kpi__val { font-size: 2rem; }
+.pc-kit-facts { margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 0.92rem; }
+.pc-kit-facts div { display: flex; justify-content: space-between; gap: 16px; }
+.pc-kit-facts dt { color: var(--pc-ink-soft); }
+.pc-kit-facts dd { margin: 0; text-align: right; font-weight: 600; }
+.pc-kit-facts dd span { display: inline-block; overflow-wrap: anywhere; }
+.pc-kit-facts dd.is-missing { flex: none; }
+.pc-welcome .is-missing { font-family: var(--pc-font); font-size: 0.92rem; font-weight: 400; color: var(--pc-ink-soft); }
+.pc-welcome .pc-kit-note,
+.pc-kit-genders p,
+.pc-kit-foot p { font-size: 0.88rem; }
+.pc-kit-genders { margin-bottom: 10px; }
+.pc-kit-genders .pc-kit-bar { gap: 2px; margin-bottom: 6px; }
+.pc-kit-genders .is-female { background: var(--pc-accent); }
+.pc-kit-genders .is-male { background: var(--pc-dot); }
+.pc-kit-genders .is-other { background: var(--pc-border); }
+.pc-kit-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+.pc-kit-foot .pc-plain-btn { background: var(--pc-surface); }
+
+.pc-rows li { flex-wrap: wrap; }
+.pc-rows li > span { flex: 1 1 160px; }
+.pc-danger { margin-top: 16px; padding: 18px; border: 1px solid var(--pc-accent); border-radius: 16px; }

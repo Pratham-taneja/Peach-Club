@@ -9,13 +9,20 @@ from app.core.flags import FeatureFlag
 from app.db.base import Base
 from app.modules.auth.models import CreatorTwoFactor
 from app.modules.creators.models import Creator
-from app.modules.social.models import AudienceDemographic, MetricSnapshot, ProviderQuotaUsage, SocialAccount
+from app.modules.social.models import (
+    AudienceDemographic,
+    DeletionRequest,
+    MetricSnapshot,
+    ProviderQuotaUsage,
+    SocialAccount,
+)
 
 __all__ = [
     "AudienceDemographic",
     "Base",
     "Creator",
     "CreatorTwoFactor",
+    "DeletionRequest",
     "FeatureFlag",
     "MetricSnapshot",
     "ProviderQuotaUsage",

@@ -57,9 +57,12 @@ class ErrorCode(StrEnum):
     NO_INSTAGRAM_ACCOUNT = "no_instagram_account"  # none was shared: a personal account, or in another portfolio
     TERMS_REQUIRED = "terms_required"
     ACCOUNT_INACTIVE = "account_inactive"  # suspended or deleted
+    ACCOUNT_DELETED = "account_deleted"  # the creator asked for it; can be undone for a few days
     LAST_ACCOUNT = "last_account"
+    NEEDS_RECONNECT = "needs_reconnect"  # we lost access: the creator has to connect the account again
     # Two-factor authentication
     INVALID_CODE = "invalid_code"
+    INVALID_SIGNATURE = "invalid_signature"  # a request that claims to be from Meta
     LOGIN_AGAIN = "login_again"  # a sensitive change needs a log-in from the last few minutes
     TWO_FACTOR_ON = "two_factor_on"
     TWO_FACTOR_OFF = "two_factor_off"

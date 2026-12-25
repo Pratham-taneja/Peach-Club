@@ -25,7 +25,7 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-TEST_DB_NAME = "peachclub_test"
+TEST_DB_NAME = os.environ.get("TEST_DB_NAME", "peachclub_test")  # another one per run lets two runs share a server
 ROLE_PASSWORD = "dev"
 _SAFE_HOSTS = {"localhost", "127.0.0.1", "::1", "postgres"}
 
@@ -63,17 +63,18 @@ async def migrate(url: URL) -> None:
 async def _prepare(admin_server: URL, database: DatabaseUrls) -> None:
     server = await asyncpg.connect(DatabaseUrls.asyncpg_dsn(admin_server))
     try:
+        await server.execute("SELECT pg_advisory_lock(6)")  # roles belong to the server: runs prepare one by one
         await server.execute(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}" WITH (FORCE)')
         await server.execute(f'CREATE DATABASE "{TEST_DB_NAME}"')
+        admin = await asyncpg.connect(DatabaseUrls.asyncpg_dsn(database.admin))
+        try:
+            await admin.execute((BACKEND_DIR / "scripts" / "db_roles.sql").read_text())
+            for role in ("peachclub_migrator", "peachclub_app"):
+                await admin.execute(f"ALTER ROLE {role} PASSWORD '{ROLE_PASSWORD}'")
+        finally:
+            await admin.close()
     finally:
         await server.close()
-    admin = await asyncpg.connect(DatabaseUrls.asyncpg_dsn(database.admin))
-    try:
-        await admin.execute((BACKEND_DIR / "scripts" / "db_roles.sql").read_text())
-        for role in ("peachclub_migrator", "peachclub_app"):
-            await admin.execute(f"ALTER ROLE {role} PASSWORD '{ROLE_PASSWORD}'")
-    finally:
-        await admin.close()
     await migrate(database.migrator)
 
 

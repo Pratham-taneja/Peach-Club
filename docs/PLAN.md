@@ -347,11 +347,11 @@ site sends no visitor data to any third party itself.
 
 | # | Commitment in the published pages | Where it must be built |
 |---|---|---|
-| P1 | When a creator disconnects an account or revokes our access at Google or Instagram, its tokens are deleted at once and the data collected from it **within 7 days** (YouTube API policy; stated on `data-deletion.html` and `privacy.html` section 5). This **overrides spec section 6** ("disconnect keeps history"). | M6: disconnect, Meta deauthorize webhook, and a worker step that purges revoked accounts after 7 days. YouTube revocations are detected on the next token refresh (`invalid_grant`). |
-| P2 | Account deletion on request within 30 days. | M6/M7: an operator script until a self-service endpoint exists. |
+| P1 | When a creator disconnects an account or revokes our access at Google or Instagram, its tokens are deleted at once and the data collected from it **within 7 days** (YouTube API policy; stated on `data-deletion.html` and `privacy.html` section 5). This **overrides spec section 6** ("disconnect keeps history"). | M6: disconnect, Meta deauthorize webhook, and a worker step that erases after 6 days (built). YouTube revocations are detected on the next token refresh (`invalid_grant`). |
+| P2 | Account deletion on request within 30 days. | Built in M6: "Delete my account" on `/welcome/`, erased within 7 days. |
 | P3 | Data stored in India (AWS Mumbai). | Owner's AWS setup (ap-south-1). |
 | P4 | Only essential cookies; no analytics or advertising. | Adding analytics later means updating the policy first. |
-| P5 | Meta deauthorization webhook and Meta data-deletion flow with confirmation code and status URL (`privacy.html` section 5 says it is being built and offers email meanwhile; update it when M6 ships). | M6. Sign-in must not open before they exist. |
+| P5 | Meta deauthorization webhook and Meta data-deletion flow with confirmation code and status URL (`privacy.html` section 5). | Built in M6. Instagram sign-in must not open before they are tested with the real app. |
 
 The pages are drafts written from what the code does; they are not legal advice. Have them reviewed before
 public launch.
@@ -447,3 +447,16 @@ Instagram account: test it with the test app, and treat error 190 as withdrawn a
 ## M5: sign-in, creator accounts, two-factor authentication
 
 Design, review answers and what is still untested: [M5-DESIGN.md](M5-DESIGN.md).
+
+## M6: background sync, stats, leaving, private media kit
+
+Design, review answers and what only the real Meta app can answer: [M6-DESIGN.md](M6-DESIGN.md). It replaces spec section 11
+and parts of F7 and F8 above:
+
+| # | Instead of | Built | Why |
+|---|---|---|---|
+| W1 | ARQ and its Redis queue | Our own loop, `python -m app.worker`, on the schedule in Postgres | ARQ is in maintenance only and can't be installed beside our Redis client. The durable schedule did the hard part already |
+| W2 | An hourly cron that queues accounts | Every worker claims due accounts every 5 seconds | New creators see numbers within seconds |
+| W3 | At most 3 retries | 5 min, 15 min, 1 h, then every 4 h; access refused twice means `needs_reconnect` | Outages last longer than 3 tries; a single refusal can be the platform's mistake |
+| W4 | `raw` platform answers in `metric_snapshots` | Left empty | Nothing reads them, and YouTube's 30-day rule would apply |
+| W5 | Disconnecting keeps the history | Erased after 6 days, unless connected again | Privacy policy, YouTube's rules |

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, Text, func, text
+from sqlalchemy import CheckConstraint, Index, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, CITEXT, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +26,7 @@ class Creator(TimestampMixin, Base):
         CheckConstraint(f"cardinality(lanes) <= {MAX_LANES}", name="lanes_max"),
         CheckConstraint(f"status IN {CREATOR_STATUSES}", name="status"),
         CheckConstraint(f"phone ~ '{E164_PATTERN}'", name="phone_e164"),
+        Index("ix_creators_delete_after", "delete_after", postgresql_where=text("delete_after IS NOT NULL")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=func.gen_random_uuid())
@@ -37,3 +38,4 @@ class Creator(TimestampMixin, Base):
     # Accepting the Terms at sign-up includes confirming to be 18 or older.
     terms_accepted_at: Mapped[datetime | None]
     terms_version: Mapped[str | None] = mapped_column(Text)
+    delete_after: Mapped[datetime | None]  # set together with status 'deleted': when the purge erases everything

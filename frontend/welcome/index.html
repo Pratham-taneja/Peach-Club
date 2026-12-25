@@ -34,12 +34,32 @@
       <div class="pc-welcome__content" id="content" hidden>
         <div class="pc-auth-head">
           <h1 class="pc-auth-title" id="title"></h1>
-          <p class="pc-auth-lede">Your media kit isn't ready yet. It will open here once your stats are in.</p>
+        </div>
+
+        <div class="pc-kit-wrap">
+          <h2 id="kit-title">Your media kit</h2>
+          <div class="pc-kit-card" id="kit" role="group" aria-labelledby="kit-title">
+            <p>Loading your numbers...</p>
+          </div>
         </div>
 
         <section aria-labelledby="accounts-title">
           <h2 id="accounts-title">Connected accounts</h2>
           <ul class="pc-rows" id="accounts"></ul>
+          <form id="disconnect" class="pc-step pc-danger" hidden novalidate>
+            <p id="disconnect-text"></p>
+            <div class="pc-field" id="disconnect-code-field">
+              <label for="disconnect-code">Type a code from your authenticator app, or a recovery code.</label>
+              <div class="pc-handle-wrap">
+                <input id="disconnect-code" type="text" class="pc-handle-input pc-code-input" autocomplete="one-time-code"
+                  autocapitalize="none" spellcheck="false" maxlength="40">
+              </div>
+            </div>
+            <div class="pc-actions">
+              <button type="submit" class="pc-plain-btn pc-plain-btn--main" id="disconnect-submit">Disconnect</button>
+              <button type="button" class="pc-plain-btn" id="disconnect-cancel">Keep it</button>
+            </div>
+          </form>
         </section>
 
         <section aria-labelledby="two-factor-title">
@@ -111,6 +131,37 @@
             </div>
           </form>
         </section>
+
+        <section aria-labelledby="delete-title">
+          <h2 id="delete-title">Delete my account</h2>
+          <div id="delete-intro" class="pc-step">
+            <p>This erases your handle, connected accounts, numbers and settings within 7 days. You are logged out
+              everywhere right away.</p>
+            <button type="button" class="pc-plain-btn" id="delete-open">Delete my account</button>
+          </div>
+          <form id="delete" class="pc-step pc-danger" hidden novalidate>
+            <p>If you change your mind, write to <a href="mailto:peachclub.in@gmail.com">peachclub.in@gmail.com</a> within
+              5 days. After that it can't be undone, and someone else may take your handle.</p>
+            <div class="pc-field">
+              <label for="delete-handle">Type your handle, <strong id="delete-expected"></strong>, to confirm.</label>
+              <div class="pc-handle-wrap">
+                <input id="delete-handle" type="text" class="pc-handle-input pc-code-input" autocomplete="off"
+                  autocapitalize="none" spellcheck="false" maxlength="40">
+              </div>
+            </div>
+            <div class="pc-field" id="delete-code-field">
+              <label for="delete-code">Type a code from your authenticator app, or a recovery code.</label>
+              <div class="pc-handle-wrap">
+                <input id="delete-code" type="text" class="pc-handle-input pc-code-input" autocomplete="one-time-code"
+                  autocapitalize="none" spellcheck="false" maxlength="40">
+              </div>
+            </div>
+            <div class="pc-actions">
+              <button type="submit" class="pc-plain-btn pc-plain-btn--main">Delete my account</button>
+              <button type="button" class="pc-plain-btn" id="delete-cancel">Keep my account</button>
+            </div>
+          </form>
+        </section>
       </div>
     </div>
   </main>
@@ -126,6 +177,7 @@
   </footer>
 
   <script src="../login/api.js"></script>
+  <script src="kit.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

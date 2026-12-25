@@ -7,15 +7,15 @@ connected accounts and stats sync. Python 3.12, FastAPI, Postgres 16, Redis 7.
 - Plan, decisions, failsafes and review log: [`../docs/PLAN.md`](../docs/PLAN.md)
 - What hosting must provide: [`../docs/hosting-requirements.md`](../docs/hosting-requirements.md)
 
-**Status:** M1 (skeleton), M2 (database), M3 (security core), M4 (YouTube and Instagram connectors) and M5 (sign-up,
-log-in, connecting accounts, two-factor authentication) are done. Next is M6: background sync, stats endpoints,
-disconnecting and deleting accounts.
+**Status:** M1 (skeleton), M2 (database), M3 (security core), M4 (YouTube and Instagram connectors), M5 (sign-up, log-in,
+connecting accounts, two-factor authentication) and M6 (background sync, stats, disconnecting and deleting) are done.
+Next is M7: load test and clean-up.
 
 ## Run locally
 
 Requires [uv](https://docs.astral.sh/uv/) and Docker.
 
-The whole stack (Postgres, Redis, a one-off `migrate` step, then the API):
+The whole stack (Postgres, Redis, a one-off `migrate` step, then the API and the worker):
 
 ```bash
 cp .env.example .env          # then set SECRET_KEY (command in the file)
@@ -127,12 +127,57 @@ They log in with Instagram or Google as before and can turn 2FA on again.
 uv run python scripts/smoke_test.py https://api.peachclub.live https://peachclub.live
 ```
 
+## Syncing, leaving and deletion (M6)
+
+Everything is explained in [`../docs/M6-DESIGN.md`](../docs/M6-DESIGN.md). In the code:
+
+- `app/worker.py`: the background process (`uv run python -m app.worker`). It claims accounts and erases what is due.
+- `modules/social/schedule.py`: claims, guarded writes, YouTube quota. `sync.py`: one sync. `service.py`: what creators see.
+- `modules/social/removal.py`: everything that erases. `modules/auth/leaving.py`: disconnect and delete.
+- `modules/webhooks/`: Meta's two requests.
+
+**A creator deleted their account and wants it back** (possible for 6 days). Make sure it is really them, then as
+`peachclub_app`:
+
+```sql
+BEGIN;
+UPDATE social_accounts a SET status = 'needs_reconnect' FROM creators c
+  WHERE c.id = a.creator_id AND c.handle = 'their-handle' AND c.status = 'deleted'
+    AND a.status = 'revoked' AND a.delete_after = c.delete_after;  -- not the ones disconnected before
+UPDATE creators SET status = 'active', delete_after = NULL WHERE handle = 'their-handle' AND status = 'deleted';
+COMMIT;
+```
+
+They log in with Instagram or Google as before, which also saves their numbers from being erased.
+
+**Meta deletion requests we can't match** (log `meta_request_unmatched`): Meta sent an id we don't have stored.
+
+```sql
+SELECT code, kind, person_id, created_at FROM deletion_requests WHERE completed_at IS NULL AND social_account_id IS NULL;
+```
+
+Find out whose it is (ask through the app's Meta contact, or look for recent `needs_reconnect` Instagram accounts). Then
+let the next purge, within the hour, erase what was asked for, or close the request if it isn't one of ours. The status
+depends on `kind`: `'revoked'` for `deletion` (the account goes), `'needs_reconnect'` for `deauthorize` (only its data goes,
+the creator can still log in):
+
+```sql
+BEGIN;
+UPDATE social_accounts SET status = '<revoked or needs_reconnect>', access_token_enc = NULL, refresh_token_enc = NULL, token_expires_at = NULL,
+  sync_attempt_id = NULL, sync_lease_until = NULL, delete_after = now() WHERE id = '<account id>';
+UPDATE deletion_requests SET social_account_id = '<account id>', person_id = NULL WHERE code = '<code>';
+COMMIT;
+
+UPDATE deletion_requests SET completed_at = now(), person_id = NULL WHERE code = '<code>';  -- not one of ours
+```
+
 ## Layout
 
 ```
 app/
   main.py            create_app(): middleware, routers, exception handlers, database wiring
   core/              config, errors, logging, middleware, flags (kill switches), circuit breaker, health registry
+  worker.py          the background process: syncs and erasing
   db/                declarative base, engine/sessions, credential sources, schema-version gate, model registry
   modules/<name>/    router.py (HTTP) -> service.py (logic) -> schemas.py / models.py
 migrations/          Alembic (async, advisory-locked)

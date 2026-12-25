@@ -262,6 +262,7 @@ async def _pick(ctx: AuthContext, attempt: Attempt, shared: list[Account]) -> Ac
             known = await accounts.find_accounts(db, attempt.platform, [account.id for account in shared])
         usable = [account for account in known if account.status != "revoked"]
         if not usable:
+            _refuse_deleted(known)
             raise _no_account()
         if len({account.creator_id for account in usable}) == 1:
             return next(account for account in shared if account.id == usable[0].platform_user_id)
@@ -273,6 +274,7 @@ async def _finish(ctx: AuthContext, attempt: Attempt, account: Account, caller: 
         found = await accounts.find_accounts(db, attempt.platform, [account.id])
     if attempt.mode == "connect":
         return await _connect(ctx, attempt, account, found, caller)
+    _refuse_deleted(found)
     if found and found[0].status != "revoked":
         return await _log_in(ctx, attempt, found[0], caller)
     if attempt.mode == "login":
@@ -486,6 +488,13 @@ def _unavailable() -> AppError:
 
 def _connect_failed() -> AppError:
     return AppError(ErrorCode.CONNECT_FAILED, "We couldn't finish connecting. Please try again.")
+
+
+def _refuse_deleted(known: list[KnownAccount]) -> None:
+    if any(account.creator_status == "deleted" for account in known):
+        raise AppError(
+            ErrorCode.ACCOUNT_DELETED, "This account is being deleted. Write to us in the next days to keep it."
+        )
 
 
 def _no_account() -> AppError:

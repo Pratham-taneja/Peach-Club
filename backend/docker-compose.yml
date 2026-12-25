@@ -27,13 +27,19 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
-  # The ARQ worker arrives in milestone M6. Until then it sits behind a profile so `docker compose up` stays clean.
+  # Syncs stats and erases what is due (docs/M6-DESIGN.md). Its health check looks at its own heartbeat, not at the API.
   worker:
     build: .
-    profiles: ["worker"]
     env_file: .env
     environment: *app-env
-    command: ["arq", "app.workers.main.WorkerSettings"]
+    command: ["python", "-m", "app.worker"]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker", "--check"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     depends_on:
       migrate: { condition: service_completed_successfully }
 
