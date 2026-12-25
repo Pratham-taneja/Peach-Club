@@ -81,6 +81,7 @@ window.PeachApi = (function () {
   return {
     get: function (path, timeoutMs) { return request("GET", path, undefined, timeoutMs); },
     post: function (path, body) { return request("POST", path, body); },
+    patch: function (path, body) { return request("PATCH", path, body); },
     remove: function (path) { return request("DELETE", path); },
     message: message,
     /** A page visit, not a fetch: the browser goes on to Google or Meta. */
