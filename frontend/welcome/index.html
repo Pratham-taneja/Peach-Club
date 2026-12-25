@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Your account — peach club.</title>
+  <title>Dashboard — peach club.</title>
   <meta name="robots" content="noindex">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="/favicon-192.png" type="image/png" sizes="192x192">
@@ -12,118 +12,497 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="pc-island" aria-label="Creator portal navigation">
-    <div class="pc-island__inner">
-      <a href="../landing_page.html" class="pc-brand" aria-label="peach club. home">
-        <img src="../login/assets/peachclub-logo.webp" width="720" height="389" alt="peach club." class="pc-brand__logo">
-        <span class="pc-brand__divider" aria-hidden="true"></span>
-        <span class="pc-brand__tagline">Creator <span class="pc-brand__tag-hi">Portal</span></span>
-      </a>
-      <div class="pc-bar__actions">
-        <button type="button" class="pc-btn pc-btn--subtle pc-logout" id="log-out" hidden>Log out</button>
+  <!-- Clean minimal top bar (inspired by Corbel & Dub) -->
+  <header class="pc-topbar" aria-label="Creator dashboard header">
+    <div class="pc-topbar__inner">
+      <div class="pc-topbar__left">
+        <a href="../landing_page.html" class="pc-topbar__brand" aria-label="peach club. home">
+          <img src="../login/assets/peachclub-logo.webp" width="720" height="389" alt="peach club." class="pc-topbar__logo">
+        </a>
+        <span class="pc-topbar__sep" aria-hidden="true">/</span>
+        <span class="pc-topbar__handle" id="nav-handle">@you</span>
+      </div>
+
+      <div class="pc-topbar__right">
+        <div class="pc-plat-switch" id="plat-switch" role="tablist" aria-label="Platform filter" hidden>
+          <button type="button" class="pc-plat-switch__btn is-active" role="tab" aria-selected="true" data-plat="all">All</button>
+          <button type="button" class="pc-plat-switch__btn" role="tab" aria-selected="false" data-plat="youtube">YouTube</button>
+          <button type="button" class="pc-plat-switch__btn" role="tab" aria-selected="false" data-plat="instagram">Instagram</button>
+        </div>
+        <button type="button" class="pc-tool-btn pc-tool-btn--ghost" id="log-out" hidden>Log out</button>
       </div>
     </div>
   </header>
 
-  <main class="pc-auth-shell">
-    <div class="pc-auth-card pc-welcome">
-      <div class="pc-status" id="status" role="status" aria-live="polite" hidden></div>
-      <p class="pc-auth-lede" id="loading">Opening your account...</p>
-      <button type="button" class="pc-plain-btn" id="retry" hidden>Try again</button>
+  <main class="pc-shell">
+    <!-- Loading / Retry -->
+    <div class="pc-card pc-loader" id="loader-card">
+      <div class="pc-status" id="loader-status" role="status" aria-live="polite" hidden></div>
+      <p class="pc-muted" id="loading">Loading your dashboard…</p>
+      <button type="button" class="pc-tool-btn" id="retry" hidden>Try again</button>
+    </div>
 
-      <div class="pc-welcome__content" id="content" hidden>
-        <div class="pc-auth-head">
-          <h1 class="pc-auth-title" id="title"></h1>
-          <p class="pc-auth-lede">Your media kit isn't ready yet. It will open here once your stats are in.</p>
+    <div class="pc-workspace" id="content" hidden>
+      <div class="pc-status" id="status" role="status" aria-live="polite" hidden></div>
+
+      <!-- ==================== VIEW: DASHBOARD ==================== -->
+      <section class="pc-view" id="view-dashboard" aria-labelledby="dash-title">
+        <!-- Header Row -->
+        <div class="pc-page-head">
+          <div>
+            <h1 class="pc-page-title" id="dash-title">Dashboard</h1>
+            <p class="pc-page-sub" id="dash-sub">Sample analytics preview · real data syncs once M6 ships</p>
+          </div>
+          <div class="pc-head-actions">
+            <div class="pc-url-box">
+              <span class="pc-url-box__text" id="profile-url">peachclub.live/@you</span>
+              <button type="button" class="pc-copy-btn" id="copy-link" aria-label="Copy media kit URL">
+                <span class="pc-copy-btn__labels">
+                  <span class="pc-copy-btn__idle">Copy</span>
+                  <span class="pc-copy-btn__done" aria-hidden="true">Copied</span>
+                </span>
+              </button>
+            </div>
+            <button type="button" class="pc-tool-btn pc-tool-btn--primary" id="open-kit-btn">Open Media Kit</button>
+          </div>
         </div>
 
-        <section aria-labelledby="accounts-title">
-          <h2 id="accounts-title">Connected accounts</h2>
-          <ul class="pc-rows" id="accounts"></ul>
-        </section>
+        <!-- 4 KPI Cards with Embedded Micro-Visuals (Corbel pattern) -->
+        <div class="pc-kpi-row">
+          <article class="pc-card pc-kpi">
+            <div class="pc-kpi__head">
+              <span class="pc-kpi__label" id="kpi-1-lbl">Total Followers</span>
+              <span class="pc-delta" id="kpi-1-delta">+6.4%</span>
+            </div>
+            <div class="pc-kpi__body">
+              <div>
+                <strong class="pc-kpi__val" id="kpi-1-val">190.2K</strong>
+                <span class="pc-kpi__sub" id="kpi-1-sub">48.2K YT · 142.0K IG</span>
+              </div>
+              <svg class="pc-micro-chart" id="micro-bars" viewBox="0 0 84 40" aria-hidden="true"></svg>
+            </div>
+          </article>
 
-        <section aria-labelledby="two-factor-title">
-          <h2 id="two-factor-title">Two-factor authentication</h2>
+          <article class="pc-card pc-kpi">
+            <div class="pc-kpi__head">
+              <span class="pc-kpi__label">Avg Views / Post</span>
+              <span class="pc-delta pc-delta--neutral" id="kpi-2-tag">30 posts</span>
+            </div>
+            <div class="pc-kpi__body">
+              <div>
+                <strong class="pc-kpi__val" id="kpi-2-val">34.6K</strong>
+                <span class="pc-kpi__sub" id="kpi-2-sub">Median 26.2K views</span>
+              </div>
+              <svg class="pc-micro-chart" id="micro-spark" viewBox="0 0 84 40" aria-hidden="true"></svg>
+            </div>
+          </article>
 
-          <div id="two-factor-off" class="pc-step" hidden>
-            <p>Add a second lock: after Instagram or Google, we also ask for a 6-digit code from an app on your phone.</p>
-            <button type="button" class="pc-plain-btn" id="turn-on">Turn on</button>
-          </div>
+          <article class="pc-card pc-kpi">
+            <div class="pc-kpi__head">
+              <span class="pc-kpi__label">Engagement Rate</span>
+              <span class="pc-delta" id="kpi-3-delta">+0.4 pt</span>
+            </div>
+            <div class="pc-kpi__body">
+              <div>
+                <strong class="pc-kpi__val" id="kpi-3-val">5.4%</strong>
+                <span class="pc-kpi__sub" id="kpi-3-sub">By reach &amp; views</span>
+              </div>
+              <svg class="pc-micro-ring" id="micro-ring" viewBox="0 0 44 44" aria-hidden="true"></svg>
+            </div>
+          </article>
 
-          <form id="two-factor-setup" class="pc-step" hidden novalidate>
-            <ol class="pc-steps">
-              <li>
-                <p>Open an authenticator app, such as Google Authenticator or Microsoft Authenticator. Choose to add an
-                  account with a setup key.</p>
-              </li>
-              <li>
-                <p>Paste this key. The account name can be anything.</p>
-                <code class="pc-key" id="setup-key"></code>
-                <div class="pc-actions">
-                  <button type="button" class="pc-plain-btn" id="copy-key">Copy key</button>
-                  <a class="pc-plain-btn pc-phone-only" id="open-app">Open my app</a>
+          <article class="pc-card pc-kpi">
+            <div class="pc-kpi__head">
+              <span class="pc-kpi__label" id="kpi-4-lbl">Short-form Share</span>
+              <span class="pc-delta pc-delta--neutral" id="kpi-4-tag">68 / 32</span>
+            </div>
+            <div class="pc-kpi__body">
+              <div>
+                <strong class="pc-kpi__val" id="kpi-4-val">68%</strong>
+                <span class="pc-kpi__sub" id="kpi-4-sub">41.2K vs 19.4K med</span>
+              </div>
+              <svg class="pc-micro-chart" id="micro-split" viewBox="0 0 84 40" aria-hidden="true"></svg>
+            </div>
+          </article>
+        </div>
+
+        <!-- Primary Charts Row: Monthly Views (Hatched Forecast Bars) + 180° Creator Score Gauge -->
+        <div class="pc-grid-main">
+          <article class="pc-card pc-chart-card">
+            <div class="pc-card__head">
+              <div>
+                <span class="pc-card__kicker">Monthly Views</span>
+                <div class="pc-card__title-row">
+                  <h2 class="pc-card__big" id="bar-total">418,400</h2>
+                  <span class="pc-muted" id="bar-selected-info">so far this year</span>
                 </div>
-              </li>
-              <li>
-                <label for="setup-code">Type the 6-digit code the app shows.</label>
-                <div class="pc-handle-wrap">
-                  <input id="setup-code" type="text" class="pc-handle-input pc-code-input" inputmode="numeric"
-                    autocomplete="one-time-code" maxlength="10">
-                </div>
-              </li>
-            </ol>
-            <div class="pc-actions">
-              <button type="submit" class="pc-plain-btn pc-plain-btn--main">Turn on</button>
-              <button type="button" class="pc-plain-btn" data-close>Cancel</button>
-            </div>
-          </form>
-
-          <div id="two-factor-codes" class="pc-step" hidden>
-            <p><strong>Save these recovery codes now. We can't show them again.</strong> If you lose your phone, each one
-              gets you in once.</p>
-            <ul class="pc-codes" id="codes"></ul>
-            <div class="pc-actions">
-              <button type="button" class="pc-plain-btn" id="copy-codes">Copy</button>
-              <a class="pc-plain-btn" id="download-codes" download="peachclub-recovery-codes.txt">Download</a>
-              <button type="button" class="pc-plain-btn pc-plain-btn--main" data-close>I've saved them</button>
-            </div>
-          </div>
-
-          <div id="two-factor-on" class="pc-step" hidden>
-            <p>On. We ask for a code each time you log in. You have <span id="codes-left"></span>.</p>
-            <div class="pc-actions">
-              <button type="button" class="pc-plain-btn" data-ask="recovery-codes">Get new recovery codes</button>
-              <button type="button" class="pc-plain-btn" data-ask="disable">Turn off</button>
-            </div>
-          </div>
-
-          <form id="two-factor-ask" class="pc-step" hidden novalidate>
-            <div class="pc-field">
-              <label for="ask-code" id="ask-label"></label>
-              <div class="pc-handle-wrap">
-                <input id="ask-code" type="text" class="pc-handle-input pc-code-input" autocomplete="one-time-code"
-                  autocapitalize="none" spellcheck="false" maxlength="40">
+              </div>
+              <div class="pc-seg-sm" role="tablist" aria-label="Select year" id="year-tabs">
+                <button type="button" class="pc-seg-sm__btn" role="tab" aria-selected="false" data-year="2025">2025</button>
+                <button type="button" class="pc-seg-sm__btn is-active" role="tab" aria-selected="true" data-year="2026">2026</button>
               </div>
             </div>
-            <div class="pc-actions">
-              <button type="submit" class="pc-plain-btn pc-plain-btn--main" id="ask-submit"></button>
-              <button type="button" class="pc-plain-btn" data-close>Cancel</button>
+
+            <div class="pc-barchart-wrap">
+              <svg class="pc-barchart" id="monthly-barchart" viewBox="0 0 660 215" role="img" aria-label="Monthly views bar chart with projected months"></svg>
             </div>
-          </form>
-        </section>
-      </div>
+            <div class="pc-chart-foot">
+              <span class="pc-legend-item"><i class="pc-sw pc-sw--solid" aria-hidden="true"></i>Recorded</span>
+              <span class="pc-legend-item"><i class="pc-sw pc-sw--hatch" aria-hidden="true"></i>Projected</span>
+              <span class="pc-legend-item"><i class="pc-sw pc-sw--line" aria-hidden="true"></i>Monthly average</span>
+            </div>
+          </article>
+
+          <article class="pc-card pc-gauge-card">
+            <div class="pc-card__head">
+              <div>
+                <span class="pc-card__kicker">Kit Readiness</span>
+                <h2 class="pc-card__title">Brand-ready score</h2>
+              </div>
+              <span class="pc-delta" id="gauge-delta">Live status</span>
+            </div>
+
+            <div class="pc-gauge-wrap">
+              <svg class="pc-gauge" id="score-gauge" viewBox="0 0 240 132" role="img" aria-label="Creator readiness gauge"></svg>
+              <div class="pc-gauge-center">
+                <strong class="pc-gauge-num" id="gauge-score">75</strong>
+                <span class="pc-gauge-of">of 100 points</span>
+              </div>
+            </div>
+
+            <p class="pc-gauge-note" id="gauge-note">Connect your remaining platform or turn on 2FA to hit 100.</p>
+            <button type="button" class="pc-tool-btn pc-tool-btn--full" id="gauge-action-btn">Manage Account</button>
+          </article>
+        </div>
+
+        <!-- Secondary Analytics Row: Treemap + City Table | 4-Week Posting Heatmap -->
+        <div class="pc-grid-two">
+          <article class="pc-card pc-treemap-card">
+            <div class="pc-card__head">
+              <div>
+                <span class="pc-card__kicker">Format &amp; Reach</span>
+                <h2 class="pc-card__title">Views by format &amp; city</h2>
+              </div>
+              <div class="pc-seg-sm" role="tablist" aria-label="City timeframe" id="city-period-tabs">
+                <button type="button" class="pc-seg-sm__btn is-active" role="tab" aria-selected="true" data-period="weekly">Weekly</button>
+                <button type="button" class="pc-seg-sm__btn" role="tab" aria-selected="false" data-period="monthly">Monthly</button>
+                <button type="button" class="pc-seg-sm__btn" role="tab" aria-selected="false" data-period="yearly">Yearly</button>
+              </div>
+            </div>
+
+            <!-- Proportional color-block treemap (Analytics Bento pattern) -->
+            <div class="pc-treemap" id="format-treemap" aria-label="Format share treemap"></div>
+
+            <!-- Tabular City breakdown table -->
+            <div class="pc-mini-table-wrap">
+              <table class="pc-table">
+                <thead>
+                  <tr>
+                    <th>City</th>
+                    <th class="pc-num">Share</th>
+                    <th class="pc-num" id="city-col-views">Views</th>
+                    <th class="pc-num">ER%</th>
+                  </tr>
+                </thead>
+                <tbody id="city-table-body"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="pc-card pc-heat-card">
+            <div class="pc-card__head">
+              <div>
+                <span class="pc-card__kicker">Audience Activity</span>
+                <h2 class="pc-card__title">Views by time</h2>
+              </div>
+              <span class="pc-delta pc-delta--neutral" id="heat-best-slot">Best: Fri · 6–9 pm</span>
+            </div>
+
+            <div class="pc-heatmap" id="activity-heatmap" aria-label="Audience activity heatmap"></div>
+
+            <div class="pc-heat-legend">
+              <span class="pc-muted">Lower</span>
+              <span class="pc-heat-scale" aria-hidden="true">
+                <i class="lv-0"></i><i class="lv-1"></i><i class="lv-2"></i><i class="lv-3"></i><i class="lv-4"></i>
+              </span>
+              <span class="pc-muted">Peak</span>
+            </div>
+
+            <div class="pc-heat-summary" id="heat-summary">
+              <span>Hover any block to inspect average hourly views.</span>
+            </div>
+          </article>
+        </div>
+
+        <!-- Inline Preview of Top Posts Table -->
+        <article class="pc-card pc-table-card">
+          <div class="pc-card__head">
+            <div>
+              <span class="pc-card__kicker">Content</span>
+              <h2 class="pc-card__title">Top performing posts</h2>
+            </div>
+            <button type="button" class="pc-tool-btn pc-tool-btn--sm" id="see-all-content">View all posts</button>
+          </div>
+          <div class="pc-table-scroll">
+            <table class="pc-table pc-table--posts">
+              <thead>
+                <tr>
+                  <th>Post</th>
+                  <th>Format</th>
+                  <th class="pc-num">Views</th>
+                  <th class="pc-num">Likes</th>
+                  <th class="pc-num">ER%</th>
+                  <th>Posted</th>
+                </tr>
+              </thead>
+              <tbody id="dash-posts-body"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== VIEW: CONTENT TABLE (REKKI / ATLAS / Lightdash) ==================== -->
+      <section class="pc-view" id="view-content" hidden aria-labelledby="content-title">
+        <div class="pc-page-head">
+          <div>
+            <h1 class="pc-page-title" id="content-title">Content</h1>
+            <p class="pc-page-sub">Search, filter, and click any post to watch and inspect its breakdown</p>
+          </div>
+        </div>
+
+        <article class="pc-card pc-table-card">
+          <div class="pc-table-toolbar">
+            <input type="search" class="pc-search" id="post-search" placeholder="Search posts…" aria-label="Search posts">
+            <div class="pc-filter-pills" id="format-filters" role="group" aria-label="Filter by format">
+              <button type="button" class="pc-fpill is-active" data-fmt="all">All</button>
+              <button type="button" class="pc-fpill" data-fmt="Short">Shorts</button>
+              <button type="button" class="pc-fpill" data-fmt="Reel">Reels</button>
+              <button type="button" class="pc-fpill" data-fmt="Long">Long-form</button>
+            </div>
+          </div>
+
+          <div class="pc-table-scroll">
+            <table class="pc-table pc-table--posts">
+              <thead>
+                <tr>
+                  <th>Post</th>
+                  <th>Format</th>
+                  <th class="pc-num">Views</th>
+                  <th class="pc-num">Likes</th>
+                  <th class="pc-num">Comments</th>
+                  <th class="pc-num">ER%</th>
+                  <th>Posted</th>
+                </tr>
+              </thead>
+              <tbody id="full-posts-body"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== VIEW: MEDIA KIT ==================== -->
+      <section class="pc-view" id="view-kit" hidden aria-labelledby="kit-title">
+        <div class="pc-page-head">
+          <div>
+            <h1 class="pc-page-title" id="kit-title">Media Kit</h1>
+            <p class="pc-page-sub">Clean public snapshot brands see at <span id="kit-url-label">peachclub.live/@you</span></p>
+          </div>
+          <button type="button" class="pc-tool-btn pc-tool-btn--primary" id="kit-copy-btn">Copy public link</button>
+        </div>
+
+        <article class="pc-card pc-kit-sheet">
+          <div class="pc-kit-top">
+            <div class="pc-kit-id">
+              <div class="pc-kit-mono-avatar" id="kit-avatar" aria-hidden="true">P</div>
+              <div>
+                <div class="pc-kit-name-line">
+                  <h2 class="pc-kit-name" id="kit-name">@you</h2>
+                  <span class="pc-delta">Verified Creator</span>
+                </div>
+                <p class="pc-muted" id="kit-sub">peachclub.live/@you</p>
+                <div class="pc-kit-lanes" id="kit-lanes"></div>
+              </div>
+            </div>
+            <div class="pc-kit-plats" id="kit-platforms"></div>
+          </div>
+
+          <div class="pc-kit-stats" id="kit-stats"></div>
+
+          <div class="pc-kit-reels" id="kit-reels"></div>
+        </article>
+      </section>
+
+      <!-- ==================== VIEW: ACCOUNT ==================== -->
+      <section class="pc-view" id="view-account" hidden aria-labelledby="account-title">
+        <div class="pc-page-head">
+          <div>
+            <h1 class="pc-page-title" id="account-title">Account</h1>
+            <p class="pc-page-sub">Manage your lanes, connected platforms, and two-factor security</p>
+          </div>
+        </div>
+
+        <div class="pc-account-grid">
+          <article class="pc-card pc-acc-card">
+            <div class="pc-card__head">
+              <div>
+                <h2 class="pc-card__title">Creator lanes</h2>
+                <p class="pc-muted">Choose 1 to 3 niches shown on your kit.</p>
+              </div>
+              <button type="button" class="pc-tool-btn pc-tool-btn--sm" id="edit-lanes-btn" aria-expanded="false">Edit lanes</button>
+            </div>
+            <div class="pc-kit-lanes" id="lanes-display"></div>
+
+            <div class="pc-drawer" id="lanes-drawer" inert>
+              <div class="pc-drawer__inner">
+                <form class="pc-lanes-edit" id="lanes-form" novalidate>
+                  <div class="pc-field__top">
+                    <span class="pc-muted">Pick 1 to 3</span>
+                    <span class="pc-delta pc-delta--neutral" id="lanes-count">0 / 3</span>
+                  </div>
+                  <div class="pc-chips" role="group" aria-label="Creator lanes" id="lanes-chips">
+                    <label class="pc-chip"><input type="checkbox" name="lane" value="beauty"><span>Beauty</span></label>
+                    <label class="pc-chip"><input type="checkbox" name="lane" value="fashion"><span>Fashion</span></label>
+                    <label class="pc-chip"><input type="checkbox" name="lane" value="lifestyle"><span>Lifestyle</span></label>
+                    <label class="pc-chip"><input type="checkbox" name="lane" value="food"><span>Food</span></label>
+                    <label class="pc-chip"><input type="checkbox" name="lane" value="tech"><span>Tech</span></label>
+                    <label class="pc-chip"><input type="checkbox" name="lane" value="fitness"><span>Fitness</span></label>
+                    <label class="pc-chip"><input type="checkbox" name="lane" value="comedy"><span>Comedy</span></label>
+                    <label class="pc-chip"><input type="checkbox" name="lane" value="travel"><span>Travel</span></label>
+                  </div>
+                  <div class="pc-actions">
+                    <button type="submit" class="pc-tool-btn pc-tool-btn--primary" id="save-lanes-btn">Save lanes</button>
+                    <button type="button" class="pc-tool-btn" id="cancel-lanes-btn">Cancel</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </article>
+
+          <article class="pc-card pc-acc-card">
+            <div class="pc-card__head">
+              <div>
+                <h2 class="pc-card__title">Connected accounts</h2>
+                <p class="pc-muted">Read-only access to verify your stats.</p>
+              </div>
+            </div>
+            <ul class="pc-acc-list" id="accounts"></ul>
+          </article>
+
+          <article class="pc-card pc-acc-card pc-acc-wide">
+            <div class="pc-card__head">
+              <div>
+                <h2 class="pc-card__title">Two-factor authentication</h2>
+                <p class="pc-muted">Add a 6-digit authenticator check after sign-in.</p>
+              </div>
+              <span class="pc-delta pc-delta--neutral" id="two-factor-badge">Off</span>
+            </div>
+
+            <div id="two-factor-off" class="pc-step" hidden>
+              <p class="pc-muted">Protect your handle and connected accounts with Google or Microsoft Authenticator.</p>
+              <button type="button" class="pc-tool-btn" id="turn-on">Turn on 2FA</button>
+            </div>
+
+            <form id="two-factor-setup" class="pc-step" hidden novalidate>
+              <ol class="pc-steps">
+                <li><p>Open your authenticator app and add an account using a setup key.</p></li>
+                <li>
+                  <p>Paste this key into the app:</p>
+                  <code class="pc-key" id="setup-key"></code>
+                  <div class="pc-actions">
+                    <button type="button" class="pc-tool-btn" id="copy-key">Copy key</button>
+                    <a class="pc-tool-btn pc-phone-only" id="open-app">Open my app</a>
+                  </div>
+                </li>
+                <li>
+                  <label for="setup-code">Type the 6-digit code shown in the app:</label>
+                  <div class="pc-handle-wrap">
+                    <input id="setup-code" type="text" class="pc-handle-input pc-code-input" inputmode="numeric"
+                      autocomplete="one-time-code" maxlength="10">
+                  </div>
+                </li>
+              </ol>
+              <div class="pc-actions">
+                <button type="submit" class="pc-tool-btn pc-tool-btn--primary">Turn on</button>
+                <button type="button" class="pc-tool-btn" data-close>Cancel</button>
+              </div>
+            </form>
+
+            <div id="two-factor-codes" class="pc-step" hidden>
+              <p class="pc-muted"><strong>Save these recovery codes now. We can't show them again.</strong> Each works once if you lose your phone.</p>
+              <ul class="pc-codes" id="codes"></ul>
+              <div class="pc-actions">
+                <button type="button" class="pc-tool-btn" id="copy-codes">Copy</button>
+                <a class="pc-tool-btn" id="download-codes" download="peachclub-recovery-codes.txt">Download</a>
+                <button type="button" class="pc-tool-btn pc-tool-btn--primary" data-close>I've saved them</button>
+              </div>
+            </div>
+
+            <div id="two-factor-on" class="pc-step" hidden>
+              <p class="pc-muted">On. We ask for a 6-digit code on each login. You have <span id="codes-left"></span>.</p>
+              <div class="pc-actions">
+                <button type="button" class="pc-tool-btn" data-ask="recovery-codes">Get new recovery codes</button>
+                <button type="button" class="pc-tool-btn" data-ask="disable">Turn off</button>
+              </div>
+            </div>
+
+            <form id="two-factor-ask" class="pc-step" hidden novalidate>
+              <div class="pc-field">
+                <label for="ask-code" id="ask-label"></label>
+                <div class="pc-handle-wrap">
+                  <input id="ask-code" type="text" class="pc-handle-input pc-code-input" autocomplete="one-time-code"
+                    autocapitalize="none" spellcheck="false" maxlength="40">
+                </div>
+              </div>
+              <div class="pc-actions">
+                <button type="submit" class="pc-tool-btn pc-tool-btn--primary" id="ask-submit"></button>
+                <button type="button" class="pc-tool-btn" data-close>Cancel</button>
+              </div>
+            </form>
+          </article>
+        </div>
+      </section>
     </div>
   </main>
 
-  <footer class="pc-auth-footer">
-    <span>© 2026 peach club.</span>
-    <span class="pc-auth-footer-links">
-      <a href="../privacy.html">Privacy Policy</a>
-      <a href="../terms.html">Terms of Service</a>
-      <a href="../data-deletion.html">Delete your data</a>
-      <a href="mailto:peachclub.in@gmail.com">Contact</a>
-    </span>
-  </footer>
+  <!-- Floating Light Bottom Dock Navigation (Corbel & Fernly pattern) -->
+  <nav class="pc-dock" id="bottom-dock" aria-label="Primary workspace navigation" hidden>
+    <button type="button" class="pc-dock__btn is-active" data-view="dashboard">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>Dashboard</span>
+    </button>
+    <button type="button" class="pc-dock__btn" data-view="content">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+      <span>Content</span>
+      <span class="pc-dock__badge" id="dock-posts-badge">8</span>
+    </button>
+    <button type="button" class="pc-dock__btn" data-view="kit">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>
+      <span>Media Kit</span>
+    </button>
+    <button type="button" class="pc-dock__btn" data-view="account">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 14.5-4 16 0"/></svg>
+      <span>Account</span>
+      <span class="pc-dock__badge" id="dock-acc-badge">0</span>
+    </button>
+  </nav>
+
+  <!-- Post Detail Modal -->
+  <div class="pc-modal-wrap" id="video-modal" role="dialog" aria-modal="true" aria-labelledby="vm-title" hidden>
+    <div class="pc-modal-backdrop" data-close-modal></div>
+    <div class="pc-modal-dialog">
+      <button type="button" class="pc-modal-close" id="vm-close" aria-label="Close post preview">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+      <div class="pc-modal-media">
+        <video id="vm-video" playsinline muted loop controls></video>
+      </div>
+      <div class="pc-modal-info">
+        <span class="pc-delta pc-delta--neutral" id="vm-tag">YouTube Short</span>
+        <h3 class="pc-modal-title" id="vm-title"></h3>
+        <div class="pc-modal-metrics" id="vm-metrics"></div>
+      </div>
+    </div>
+  </div>
 
   <script src="../login/api.js"></script>
   <script src="app.js"></script>
