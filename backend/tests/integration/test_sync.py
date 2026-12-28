@@ -6,7 +6,7 @@ import asyncio
 import json
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy.exc import DataError, OperationalError
 
 from app.modules.social import schedule, sync
-from app.modules.social.providers.base import ErrorKind, Platform
+from app.modules.social.providers.base import ErrorKind, MonthViews, Platform, Post
 from app.modules.social.sync import SyncContext
 from tests.conftest import make_settings
 from tests.social_support import CIPHER, FakePlatform, Store, provider_error
@@ -58,6 +58,33 @@ async def test_a_sync_saves_numbers_audience_and_profile(store: Store) -> None:
     audience = {row["dimension"]: json.loads(row["data"]) for row in rows}
     assert audience["gender"] == [{"key": "female", "value": 7, "pct": 70.0}]  # one label for both platforms
     assert audience["country"] == [{"key": "IN", "value": 9, "pct": 90.0}]
+
+
+def video(name: str, views: int) -> Post:
+    return Post(name, datetime.now(UTC), "shorts", "Title", None, None, views, None, None)
+
+
+async def test_a_sync_replaces_the_posts_and_corrects_the_months(store: Store) -> None:
+    account, other = await store.account(), await store.account(IG)
+    fake = FakePlatform(YT, posts=[video("a", 1), video("b", 2)])
+    fake.months = [MonthViews(date(2026, 10, 1), 10), MonthViews(date(2026, 11, 1), 20)]
+    await run(store, context(store, fake))
+    reels = FakePlatform(IG, posts=[video("a", 9)], months=[MonthViews(date(2026, 11, 1), 9)])
+    await run(store, context(store, reels), IG)
+
+    fake.posts, fake.months = [video("b", 5), video("c", 3), video("c", 3)], [MonthViews(date(2026, 11, 1), 25)]
+    await store.conn.execute("UPDATE social_accounts SET next_sync_at = now() WHERE id = $1", account)
+    await run(store, context(store, fake), first=False)
+
+    async def rows(query: str, whose: uuid.UUID) -> list[tuple[Any, ...]]:
+        return [tuple(row) for row in await store.conn.fetch(query, whose)]
+
+    posts = "SELECT post_id, views FROM account_posts WHERE social_account_id = $1 ORDER BY 1"
+    months = "SELECT month, views FROM monthly_views WHERE social_account_id = $1 ORDER BY 1"
+    assert await rows(posts, account) == [("b", 5), ("c", 3)]
+    assert await rows(months, account) == [(date(2026, 10, 1), 10), (date(2026, 11, 1), 25)]
+    assert await rows(posts, other) == [("a", 9)]  # the same id on another platform is another post
+    assert await rows(months, other) == [(date(2026, 11, 1), 9)]
 
 
 async def test_without_youtubes_extra_terms_no_own_calculations_are_stored(store: Store) -> None:

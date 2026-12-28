@@ -64,7 +64,45 @@ class AudienceBreakdown(BaseModel):
     data: list[AudienceShare] = Field(description="Largest first.")
 
 
+class PostSummary(BaseModel):
+    id: str = Field(validation_alias="post_id", description="The platform's own id.")
+    published_at: datetime
+    format: Literal["REELS", "FEED", "shorts", "long"] | None = Field(
+        description="`shorts` is every YouTube video of 3 minutes or less: YouTube doesn't say which ones are Shorts."
+    )
+    title: str | None = Field(description="Instagram: the first line of the caption.")
+    url: str | None
+    image_url: str | None = Field(description="At the platform. Instagram's stop working after some days.")
+    views: int | None
+    likes: int | None
+    comments: int | None
+
+
+class MonthPoint(BaseModel):
+    month: date = Field(description="Its first day.")
+    views: int
+    complete: bool = Field(description="False while the platform may still add views to it.")
+
+
+class MonthEstimate(BaseModel):
+    month: date
+    views: int
+    low: int
+    high: int
+
+
+class Views(BaseModel):
+    lifetime: int | None = Field(description="Every view the channel ever had. YouTube only.")
+    months: list[MonthPoint] = Field(description="Oldest first, at most 24. Months we don't know are missing.")
+    estimates: list[MonthEstimate] = Field(
+        description="Our own estimate for the months after the last complete one. Empty with too little history."
+    )
+    estimate_basis: Literal["trend", "average"] | None = Field(description="What the estimate follows.")
+
+
 class AccountStats(SocialAccountSummary):
+    posts: list[PostSummary] = Field(description="The recent posts behind the averages, newest first.")
+    views: Views
     audience: list[AudienceBreakdown] = Field(description="Empty if the platform has none, e.g. too few followers.")
 
 

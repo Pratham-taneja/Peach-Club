@@ -16,21 +16,25 @@ from enum import StrEnum
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError, ProgrammingError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.crypto import TokenCipher
 from app.core.errors import DependencyUnavailableError
 from app.modules.social import removal, schedule
 from app.modules.social.metrics import MetricSummary
-from app.modules.social.models import AudienceDemographic, MetricSnapshot, SocialAccount
+from app.modules.social.models import AccountPost, AudienceDemographic, MetricSnapshot, MonthlyViews, SocialAccount
 from app.modules.social.providers.base import (
     ContentStats,
     DemographicSet,
     ErrorKind,
+    MonthViews,
     Platform,
+    Post,
     Profile,
     ProviderError,
     SocialProvider,
@@ -77,6 +81,7 @@ class _Numbers:
     profile: Profile
     content: ContentStats
     demographics: list[DemographicSet]
+    months: list[MonthViews]
 
 
 async def sync_account(ctx: SyncContext, claim: Claim) -> Result:
@@ -150,7 +155,9 @@ async def _fetch(ctx: SyncContext, claim: Claim) -> _Numbers | None:
             return None
     profile = await provider.fetch_profile(tokens.access_token, claim.platform_user_id)
     content = await provider.fetch_content_stats(tokens.access_token, profile)
-    return _Numbers(profile, content, await provider.fetch_demographics(tokens.access_token, profile))
+    demographics = await provider.fetch_demographics(tokens.access_token, profile)
+    months = await provider.fetch_monthly_views(tokens.access_token, profile)
+    return _Numbers(profile, content, demographics, months)
 
 
 # --- Saving -------------------------------------------------------------------------------------------------------
@@ -189,6 +196,7 @@ async def _save(ctx: SyncContext, claim: Claim, numbers: _Numbers) -> bool:
                 er_by_views=_rounded(summary.er_by_views),
                 sample_size=summary.sample_size,
                 by_format=summary.by_format,
+                lifetime_views=profile.lifetime_views,
             )
         )
         db.add_all(
@@ -197,8 +205,33 @@ async def _save(ctx: SyncContext, claim: Claim, numbers: _Numbers) -> bool:
             )
             for item in numbers.demographics
         )
+        await _save_posts(db, claim, numbers.content.posts)
+        await _save_months(db, claim, numbers.months)
         await db.commit()
     return True
+
+
+async def _save_posts(db: AsyncSession, claim: Claim, posts: list[Post]) -> None:
+    await db.execute(delete(AccountPost).where(AccountPost.social_account_id == claim.id))
+    names = ("published_at", "format", "title", "url", "image_url", "views", "likes", "comments")
+    rows = {post.id: {name: getattr(post, name) for name in names} for post in posts}  # each id once
+    db.add_all(AccountPost(social_account_id=claim.id, post_id=post_id, **row) for post_id, row in rows.items())
+
+
+async def _save_months(db: AsyncSession, claim: Claim, months: list[MonthViews]) -> None:
+    """Months the platform no longer reports stay as they were."""
+    views = {item.month: item.views for item in months}
+    if not views:
+        return
+    new = insert(MonthlyViews).values(
+        [{"social_account_id": claim.id, "month": month, "views": count} for month, count in views.items()]
+    )
+    await db.execute(
+        new.on_conflict_do_update(
+            index_elements=[MonthlyViews.social_account_id, MonthlyViews.month],
+            set_={"views": new.excluded.views, "captured_at": func.now()},
+        )
+    )
 
 
 def _rounded(value: float | None) -> Decimal | None:

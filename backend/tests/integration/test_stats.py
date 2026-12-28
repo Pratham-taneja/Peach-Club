@@ -139,6 +139,81 @@ def test_youtube_shows_only_its_own_numbers_without_the_extra_terms(world: World
     assert (point["followers"], point["avg_views"], point["er_by_followers"]) == (5000, None, None)
 
 
+def months(world: World, account: str, views: list[int]) -> None:
+    """The last one is the running month."""
+    for ago, count in enumerate(reversed(views)):
+        world.sql(
+            "INSERT INTO monthly_views (social_account_id, month, views) "
+            "VALUES ($1, (date_trunc('month', now() AT TIME ZONE 'UTC') - make_interval(months => $2))::date, $3)",
+            uuid.UUID(account),
+            ago,
+            count,
+        )
+
+
+def post(world: World, account: str, name: str, form: str, days_ago: int) -> None:
+    world.sql(
+        "INSERT INTO account_posts (social_account_id, post_id, published_at, format, views) "
+        "VALUES ($1, $2, now() - make_interval(days => $3), $4, 10)",
+        uuid.UUID(account),
+        name,
+        days_ago,
+        form,
+    )
+
+
+def test_each_account_has_only_its_own_posts_and_views(world: World) -> None:
+    instagram = joined(world)
+    world.sign_in(person(Platform.YOUTUBE), Platform.YOUTUBE, mode="connect")
+    youtube = next(a["id"] for a in world.client.get(ACCOUNTS).json()["accounts"] if a["platform"] == "youtube")
+    post(world, instagram, "old-reel", "REELS", 9)
+    post(world, instagram, "reel", "REELS", 2)
+    post(world, youtube, "short", "shorts", 3)
+    months(world, instagram, [7])
+    months(world, youtube, [8])
+    synced(world, youtube, lifetime_views=5_000_000_000)
+    shown = {name: world.client.get(f"{ACCOUNTS}/{name}/stats").json() for name in (instagram, youtube)}
+    assert [item["id"] for item in shown[instagram]["posts"]] == ["reel", "old-reel"]
+    assert [item["id"] for item in shown[youtube]["posts"]] == ["short"]
+    assert [item["views"] for item in shown[instagram]["views"]["months"]] == [7]
+    assert [item["views"] for item in shown[youtube]["views"]["months"]] == [8]
+    assert shown[instagram]["views"]["lifetime"] is None
+    assert shown[youtube]["views"]["lifetime"] == 5_000_000_000
+
+
+def test_estimates_follow_the_last_complete_month(world: World) -> None:
+    account = joined(world, Platform.YOUTUBE)
+    world.client.app.state.settings.yt_reporting_terms_accepted = True  # type: ignore[attr-defined]
+    try:
+        months(world, account, [1000 + 100 * n for n in range(12)])
+        views = world.client.get(f"{ACCOUNTS}/{account}/stats").json()["views"]
+    finally:
+        world.client.app.state.settings.yt_reporting_terms_accepted = False  # type: ignore[attr-defined]
+    complete = [item["month"] for item in views["months"] if item["complete"]]
+    assert views["months"][-1]["complete"] is False
+    assert len(views["estimates"]) == 2
+    assert views["estimates"][0]["month"] > complete[-1]
+    assert views["estimate_basis"] == "trend"
+
+
+def test_no_estimates_from_gaps_or_without_youtubes_terms(world: World) -> None:
+    account = joined(world)
+    months(world, account, [1000 + 100 * n for n in range(12)])
+    path = f"{ACCOUNTS}/{account}/stats"
+    assert len(world.client.get(path).json()["views"]["estimates"]) == 2
+    world.sql(
+        "DELETE FROM monthly_views WHERE social_account_id = $1 AND month = "
+        "(date_trunc('month', now() AT TIME ZONE 'UTC') - interval '5 months')::date",
+        uuid.UUID(account),
+    )
+    assert world.client.get(path).json()["views"]["estimates"] == []
+    other = new_browser(world)
+    youtube = joined(other, Platform.YOUTUBE)
+    months(world, youtube, [1000 + 100 * n for n in range(12)])
+    views = other.client.get(f"{ACCOUNTS}/{youtube}/stats").json()["views"]  # the terms are off in the test settings
+    assert (len(views["months"]), views["estimates"], views["estimate_basis"]) == (12, [], None)
+
+
 # --- Other people's accounts --------------------------------------------------------------------------------------
 
 
@@ -234,7 +309,7 @@ def test_update_now_needs_our_own_page(world: World) -> None:
 # --- Speed --------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("path", "most"), [("", 1), ("/{id}/stats", 2), ("/{id}/history", 2)])
+@pytest.mark.parametrize(("path", "most"), [("", 1), ("/{id}/stats", 4), ("/{id}/history", 2)])
 def test_few_statements_per_request(world: World, path: str, most: int) -> None:
     account = joined(world)
     synced(world, account)

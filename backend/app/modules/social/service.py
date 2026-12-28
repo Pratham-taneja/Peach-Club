@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from http import HTTPStatus
 from typing import Any
 
@@ -18,17 +18,22 @@ from sqlalchemy.orm import aliased
 from app.core.config import Settings
 from app.core.errors import AppError, ErrorCode
 from app.modules.social import schedule
-from app.modules.social.models import AudienceDemographic, MetricSnapshot, SocialAccount
+from app.modules.social.models import AccountPost, AudienceDemographic, MetricSnapshot, MonthlyViews, SocialAccount
+from app.modules.social.projection import project
 from app.modules.social.providers.base import Platform
 from app.modules.social.schemas import (
     AccountStats,
     AudienceBreakdown,
     History,
     HistoryPoint,
+    MonthEstimate,
+    MonthPoint,
     Numbers,
+    PostSummary,
     SocialAccountSummary,
     SyncState,
     SyncStatus,
+    Views,
 )
 
 # YouTube's budget is shared by all creators, and its public numbers move slowly.
@@ -36,6 +41,8 @@ UPDATE_COOLDOWN = {Platform.INSTAGRAM: timedelta(hours=1), Platform.YOUTUBE: tim
 LATE_AFTER = timedelta(hours=36)  # numbers are refreshed about once a day
 YOUTUBE_DAYS_WITHOUT_TERMS = 30
 INDIA = "Asia/Kolkata"
+MONTHS_SHOWN = 24
+SETTLED_AFTER = timedelta(days=3)  # a month's last days arrive late on both platforms
 
 _Row = tuple[SocialAccount, MetricSnapshot | None, datetime]
 
@@ -68,7 +75,57 @@ async def stats(db: AsyncSession, creator_id: uuid.UUID, account_id: uuid.UUID, 
         )
         for item in newest
     ]
-    return AccountStats(**dict(_summary(rows[0], settings)), audience=audience)
+    account, snapshot, now = rows[0]
+    posts = await db.scalars(
+        select(AccountPost)
+        .where(AccountPost.social_account_id == account_id)
+        .order_by(AccountPost.published_at.desc(), AccountPost.post_id)
+    )
+    months = await db.scalars(
+        select(MonthlyViews)
+        .where(MonthlyViews.social_account_id == account_id)
+        .order_by(MonthlyViews.month.desc())
+        .limit(MONTHS_SHOWN)
+    )
+    return AccountStats(
+        **dict(_summary(rows[0], settings)),
+        audience=audience,
+        posts=[PostSummary.model_validate(post, from_attributes=True) for post in posts],
+        views=_views(
+            [(row.month, row.views) for row in months][::-1],
+            snapshot.lifetime_views if snapshot else None,
+            now,
+            ours=_may_calculate(account.platform, settings),
+        ),
+    )
+
+
+def _next_month(month: date) -> date:
+    return (month.replace(day=1) + timedelta(days=32)).replace(day=1)
+
+
+def _views(months: list[tuple[date, int]], lifetime: int | None, now: datetime, *, ours: bool) -> Views:
+    settled = (now.astimezone(UTC) - SETTLED_AFTER).date()
+    points = [MonthPoint(month=month, views=views, complete=_next_month(month) <= settled) for month, views in months]
+    # Only months without a gap up to the newest complete one: an unknown month isn't a month without views.
+    run: list[MonthPoint] = []
+    for point in (point for point in points if point.complete):
+        run = [*run, point] if run and _next_month(run[-1].month) == point.month else [point]
+    # A run that ended long ago says nothing about the months to come.
+    current = bool(run) and _next_month(_next_month(run[-1].month)) > settled.replace(day=1)
+    projection = project([point.views for point in run]) if ours and current else None
+    estimates = []
+    if projection is not None:
+        month = run[-1].month
+        for item in projection.months:
+            month = _next_month(month)
+            estimates.append(MonthEstimate(month=month, views=item.views, low=item.low, high=item.high))
+    return Views(
+        lifetime=lifetime,
+        months=points,
+        estimates=estimates,
+        estimate_basis=projection.basis if projection else None,
+    )
 
 
 async def history(

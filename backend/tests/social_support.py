@@ -23,7 +23,9 @@ from app.modules.social.metrics import MetricSummary
 from app.modules.social.providers.base import (
     ContentStats,
     DemographicSet,
+    MonthViews,
     Platform,
+    Post,
     Profile,
     ProviderError,
     TokenSet,
@@ -47,6 +49,8 @@ class FakePlatform:
             DemographicSet("followers", "country", [{"key": "IN", "value": 9, "pct": 90.0}]),
         ]
     )
+    posts: list[Post] = field(default_factory=list)
+    months: list[MonthViews] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
     tokens_used: list[str] = field(default_factory=list)
     revoked: list[str] = field(default_factory=list)
@@ -85,11 +89,15 @@ class FakePlatform:
             er_by_views=0.05,
             by_format={"long": {"sample_size": 15, "avg_views": 1000.5}},
         )
-        return ContentStats(summary, raw={"videos": [{"id": "v1"}]})
+        return ContentStats(summary, raw={"videos": [{"id": "v1"}]}, posts=self.posts)
 
     async def fetch_demographics(self, access_token: str, profile: Profile) -> list[DemographicSet]:
         await self._step("demographics", access_token)
         return self.demographics
+
+    async def fetch_monthly_views(self, access_token: str, profile: Profile) -> list[MonthViews]:
+        await self._step("months", access_token)
+        return self.months
 
     async def revoke(self, token_set: TokenSet) -> bool:
         await self._step("revoke", token_set.refresh_token or token_set.access_token)

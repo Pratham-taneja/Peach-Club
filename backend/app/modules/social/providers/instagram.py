@@ -15,10 +15,11 @@ import hashlib
 import hmac
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
 from urllib.parse import quote, urlencode
+from zoneinfo import ZoneInfo
 
 from app.modules.social.metrics import InstagramPost, latest_eligible, summarize_instagram, with_percentages
 from app.modules.social.providers.base import (
@@ -26,20 +27,24 @@ from app.modules.social.providers.base import (
     ContentStats,
     DemographicSet,
     ErrorKind,
+    MonthViews,
     Platform,
+    Post,
     Profile,
     ProviderError,
     TokenSet,
     as_count,
     as_datetime,
     as_dict,
+    as_link,
     as_list,
     as_text,
+    as_title,
     read_expiry,
     require_text,
     utc_now,
 )
-from app.modules.social.providers.demographics import collect_demographics
+from app.modules.social.providers.demographics import collect_demographics, collect_months
 from app.modules.social.providers.http import ProviderHttp, Service, classify_status
 
 LOGIN = "https://www.facebook.com"
@@ -56,7 +61,13 @@ PARALLEL_POSTS = 4
 MAX_BROKEN_POSTS = 2
 
 PROFILE_FIELDS = "id,username,name,profile_picture_url,followers_count,media_count"
-MEDIA_FIELDS = "id,media_type,media_product_type,timestamp,like_count,comments_count,permalink"
+MEDIA_FIELDS = (
+    "id,media_type,media_product_type,timestamp,like_count,comments_count,permalink,caption,media_url,thumbnail_url"
+)
+FORMATS = {"REELS", "FEED"}
+META_DAYS = ZoneInfo("America/Los_Angeles")  # Meta's days, and so its months, start at midnight there
+PICTURE_HOSTS = ("cdninstagram.com", "fbcdn.net")
+MAX_VIEW_DAYS = timedelta(days=15)  # per question: Meta refuses long ranges, and half a month is always allowed
 POST_METRICS = "views,reach,saved,shares,total_interactions"
 FALLBACK_POST_METRICS = "reach,saved,total_interactions"  # some post types refuse views or shares
 AUDIENCES = {"follower_demographics": "followers", "engaged_audience_demographics": "engaged"}
@@ -112,6 +123,9 @@ class _Media:
     format: str
     likes: int | None
     comments: int | None
+    title: str | None = None
+    url: str | None = None
+    image_url: str | None = None
 
 
 class InstagramProvider:
@@ -247,6 +261,20 @@ class InstagramProvider:
                     for entry, post in posts
                 ]
             },
+            posts=[
+                Post(
+                    id=entry.id,
+                    published_at=entry.published_at,
+                    format=entry.format if entry.format in FORMATS else None,  # e.g. IGTV, on old posts
+                    title=entry.title,
+                    url=entry.url,
+                    image_url=entry.image_url,
+                    views=post.views,
+                    likes=entry.likes,
+                    comments=entry.comments,
+                )
+                for entry, post in posts
+            ],
         )
 
     async def _read_posts(self, access_token: str, media: list[_Media]) -> list[tuple[_Media, InstagramPost]]:
@@ -333,6 +361,39 @@ class InstagramProvider:
         total = country_totals.get(metric) if breakdown == "city" else None
         return [DemographicSet(AUDIENCES[metric], breakdown, with_percentages(rows, total=total))]
 
+    async def fetch_monthly_views(self, access_token: str, profile: Profile) -> list[MonthViews]:
+        """This month so far and last month, which Meta may still correct. Older ones were saved by earlier syncs."""
+        now = self._now().astimezone(META_DAYS)
+        this = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        last = (this - timedelta(days=1)).replace(day=1)
+        account = profile.platform_user_id
+        return await collect_months(
+            [
+                partial(self._month, access_token, account, last, this),
+                partial(self._month, access_token, account, this, now),
+            ]
+        )
+
+    async def _month(self, access_token: str, user_id: str, start: datetime, end: datetime) -> list[MonthViews]:
+        """The whole month or nothing: a part left out would look like a drop in views."""
+        total, since = 0, start
+        while int(since.timestamp()) < int(end.timestamp()):
+            until = min(since + MAX_VIEW_DAYS, end)
+            body = await self._get(
+                f"{quote(user_id, safe='')}/insights",
+                access_token,
+                metric="views",
+                period="day",
+                metric_type="total_value",
+                since=str(int(since.timestamp())),
+                until=str(int(until.timestamp()) - 1),  # both ends count
+            )
+            views = _insight_values(body).get("views")
+            if views is None:
+                return []
+            total, since = total + views, until
+        return [MonthViews(date(start.year, start.month, 1), total)] if since > start else []
+
     async def _get(self, path: str, access_token: str, **params: str) -> dict[str, Any]:
         # With "Require App Secret" switched on in Meta's dashboard, a stolen token is useless without our secret.
         proof = hmac.new(self._app_secret.encode(), access_token.encode(), hashlib.sha256).hexdigest()
@@ -345,7 +406,18 @@ def _read_media(item: Mapping[str, Any]) -> _Media | None:
     kind = as_text(item.get("media_product_type")) or "FEED"
     if media_id is None or not media_id.isdigit() or published_at is None or kind in {"AD", "STORY"}:
         return None
-    return _Media(media_id, published_at, kind, as_count(item.get("like_count")), as_count(item.get("comments_count")))
+    # A video's own address is the video, not a picture.
+    video = item.get("media_type") == "VIDEO"
+    return _Media(
+        media_id,
+        published_at,
+        kind,
+        as_count(item.get("like_count")),
+        as_count(item.get("comments_count")),
+        title=as_title(item.get("caption")),
+        url=as_link(item.get("permalink"), "instagram.com"),
+        image_url=as_link(item.get("thumbnail_url" if video else "media_url"), *PICTURE_HOSTS),
+    )
 
 
 def _insight_values(body: Mapping[str, Any]) -> dict[str, int | None]:

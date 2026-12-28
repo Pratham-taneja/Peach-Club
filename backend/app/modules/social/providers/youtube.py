@@ -9,9 +9,9 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from app.modules.social.metrics import (
     YouTubeVideo,
@@ -25,20 +25,24 @@ from app.modules.social.providers.base import (
     ContentStats,
     DemographicSet,
     ErrorKind,
+    MonthViews,
     Platform,
+    Post,
     Profile,
     ProviderError,
     TokenSet,
     as_count,
     as_datetime,
     as_dict,
+    as_link,
     as_list,
     as_text,
+    as_title,
     read_expiry,
     require_text,
     utc_now,
 )
-from app.modules.social.providers.demographics import collect_demographics
+from app.modules.social.providers.demographics import collect_demographics, collect_months
 from app.modules.social.providers.http import ProviderHttp, Service, classify_status
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -54,6 +58,10 @@ MAX_VIDEOS = 15
 # 50 (the maximum) costs the same single quota unit.
 PLAYLIST_PAGE = 50
 ANALYTICS_DAYS = 90
+VIEW_MONTHS = 24
+TOP_CITIES = 25
+TOP_COUNTRIES = 25
+PICTURE_HOSTS = ("ytimg.com",)
 ANALYTICS_LAG = timedelta(days=3)  # the newest days are still incomplete
 
 _REASONS = {
@@ -99,6 +107,8 @@ class _Upload:
     id: str
     published_at: datetime
     video: YouTubeVideo
+    title: str | None
+    image_url: str | None
 
 
 class YouTubeProvider:
@@ -218,6 +228,7 @@ class YouTubeProvider:
             avatar_url=next((url for url in avatars if url), None),
             followers=None if hidden else as_count(statistics.get("subscriberCount")),
             content_count=as_count(statistics.get("videoCount")),
+            lifetime_views=as_count(statistics.get("viewCount")),
             uploads_playlist_id=as_text(playlists.get("uploads")),
         )
 
@@ -245,6 +256,7 @@ class YouTubeProvider:
                     for upload in chosen
                 ]
             },
+            posts=[_to_post(upload) for upload in chosen],
         )
 
     async def _upload_ids(self, access_token: str, playlist_id: str | None) -> list[str]:
@@ -266,8 +278,13 @@ class YouTubeProvider:
         return [video_id for detail in details if (video_id := as_text(detail.get("videoId")))]
 
     async def fetch_demographics(self, access_token: str, profile: Profile) -> list[DemographicSet]:
+        everywhere: list[float] = []  # the views of all countries, to measure cities against
         return await collect_demographics(
-            [lambda: self._age_and_gender(access_token), lambda: self._countries(access_token)]
+            [
+                lambda: self._age_and_gender(access_token),
+                lambda: self._countries(access_token, everywhere),
+                lambda: self._cities(access_token, everywhere),
+            ]
         )
 
     async def _age_and_gender(self, access_token: str) -> list[DemographicSet]:
@@ -281,14 +298,41 @@ class YouTubeProvider:
             ),
         ]
 
-    async def _countries(self, access_token: str) -> list[DemographicSet]:
+    async def _countries(self, access_token: str, everywhere: list[float]) -> list[DemographicSet]:
         # Percentages are of the views from these top 25 countries, not of all views (spec section 10.2).
-        rows = await self._report(access_token, metrics="views", dimensions="country", sort="-views", maxResults="25")
-        return [DemographicSet("viewers", "country", with_percentages((str(name), views) for name, views in rows))]
+        rows = await self._report(access_token, metrics="views", dimensions="country", sort="-views")
+        everywhere.append(sum(views for _, views in rows if views > 0))
+        listed = ((str(name), views) for name, views in rows[:TOP_COUNTRIES])
+        return [DemographicSet("viewers", "country", with_percentages(listed))]
 
-    async def _report(self, access_token: str, *, dimensions: str, **params: str) -> list[list[Any]]:
+    async def _cities(self, access_token: str, everywhere: list[float]) -> list[DemographicSet]:
+        # Only the top cities are listed. Shares of just those would read far too high, so without the total of all
+        # countries there are none (the same rule as for Instagram).
+        if not sum(everywhere):
+            return []
+        rows = await self._report(
+            access_token, metrics="views", dimensions="city", sort="-views", maxResults=str(TOP_CITIES)
+        )
+        named = [(str(name), views) for name, views in rows if str(name).strip()[0].isalpha()]  # not an internal id
+        return [DemographicSet("viewers", "city", with_percentages(named, total=sum(everywhere)))]
+
+    async def fetch_monthly_views(self, access_token: str, profile: Profile) -> list[MonthViews]:
+        return await collect_months([lambda: self._months(access_token)])
+
+    async def _months(self, access_token: str) -> list[MonthViews]:
+        # With the month dimension both dates have to be the first of a month. The last one counts as a whole.
+        last = self._now().date().replace(day=1)
+        first = _months_before(last, VIEW_MONTHS - 1)
+        rows = await self._report(access_token, metrics="views", dimensions="month", start=first, end=last)
+        read = ((as_datetime(f"{name}-01"), as_count(views)) for name, views in rows)
+        return [MonthViews(when.date(), views) for when, views in read if when is not None and views is not None]
+
+    async def _report(
+        self, access_token: str, *, dimensions: str, start: date | None = None, end: date | None = None, **params: str
+    ) -> list[list[Any]]:
         """Rows of the dimensions, in order, followed by one metric. Malformed rows are dropped."""
-        end = self._now().date() - ANALYTICS_LAG
+        end = end or self._now().date() - ANALYTICS_LAG
+        start = start or end - timedelta(days=ANALYTICS_DAYS - 1)
         body = await self._http.request(
             _ANALYTICS,
             "GET",
@@ -296,7 +340,7 @@ class YouTubeProvider:
             token=access_token,
             params={
                 "ids": "channel==MINE",
-                "startDate": (end - timedelta(days=ANALYTICS_DAYS - 1)).isoformat(),
+                "startDate": start.isoformat(),
                 "endDate": end.isoformat(),
                 "dimensions": dimensions,
                 **params,
@@ -319,6 +363,8 @@ def _read_upload(item: Mapping[str, Any]) -> _Upload | None:
     public = as_dict(item.get("status")).get("privacyStatus") == "public"
     if video_id is None or published_at is None or not finished or not public:
         return None
+    pictures = as_dict(snippet.get("thumbnails"))
+    links = (as_link(as_dict(pictures.get(size)).get("url"), *PICTURE_HOSTS) for size in ("medium", "high", "default"))
     return _Upload(
         id=video_id,
         published_at=published_at,
@@ -328,7 +374,29 @@ def _read_upload(item: Mapping[str, Any]) -> _Upload | None:
             likes=as_count(statistics.get("likeCount")),
             comments=as_count(statistics.get("commentCount")),
         ),
+        title=as_title(snippet.get("title")),
+        image_url=next((link for link in links if link), None),
     )
+
+
+def _to_post(upload: _Upload) -> Post:
+    video = upload.video
+    return Post(
+        id=upload.id,
+        published_at=upload.published_at,
+        format=video.format,
+        title=upload.title,
+        url=f"https://www.youtube.com/watch?v={quote(upload.id, safe='')}",
+        image_url=upload.image_url,
+        views=video.views,
+        likes=video.likes,
+        comments=video.comments,
+    )
+
+
+def _months_before(month: date, count: int) -> date:
+    years, index = divmod(month.year * 12 + month.month - 1 - count, 12)
+    return date(years, index + 1, 1)
 
 
 def _is_name(value: object) -> bool:
