@@ -1,0 +1,92 @@
+/* The look behind the creator pages: the peach tree (peach-tree.js) and the warm light at the mouse (warm-light.js).
+   Load it after the page's own styles. Without scripts the page keeps the sunlit wall below. */
+
+/* The page colour stays on <html>, behind the wall; on <body> it would cover it. */
+body { background: none; }
+
+.pc-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh; /* does not jump when a phone's address bar hides */
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  background: radial-gradient(120% 100% at 84% -8%, #FFF3EC 0%, #FFEBE9 32%, #FFE4EC 64%, #FFDAE7 100%);
+}
+
+/* ---- Peach tree ---- */
+.pc-tree__light,
+.pc-tree__grain { position: absolute; inset: 0; }
+.pc-tree__light {
+  background: linear-gradient(118deg, rgba(255, 255, 255, 0) 30%, rgba(255, 252, 247, 0.75) 44%, rgba(255, 252, 247, 0.12) 56%, rgba(255, 250, 244, 0.6) 68%, rgba(255, 255, 255, 0) 82%);
+}
+
+/* A branch is placed and turned by the point it grows from. peach-tree.js sets the variables. */
+.pc-tree__branch {
+  position: absolute;
+  width: calc(var(--w) * var(--fit, 1));
+  height: calc(var(--h) * var(--fit, 1));
+  margin: calc(var(--root-y) * var(--fit, 1) * -1) 0 0 calc(var(--root-x) * var(--fit, 1) * -1);
+  transform-origin: calc(var(--root-x) * var(--fit, 1)) calc(var(--root-y) * var(--fit, 1));
+  transform: rotate(var(--turn));
+  opacity: 0;
+  transition: opacity 900ms ease-out;
+  animation: pc-tree-sway 16s ease-in-out infinite alternate;
+  will-change: transform;
+}
+.pc-tree__branch.is-drawn { opacity: var(--shade); }
+
+@keyframes pc-tree-sway {
+  0%   { transform: rotate(calc(var(--turn) - var(--by))) translate3d(0, 0, 0); }
+  38%  { transform: rotate(calc(var(--turn) + var(--by) * 0.35)) translate3d(5px, -4px, 0); }
+  64%  { transform: rotate(calc(var(--turn) - var(--by) * 0.1)) translate3d(-2px, 3px, 0); }
+  100% { transform: rotate(calc(var(--turn) + var(--by))) translate3d(7px, 5px, 0); }
+}
+
+/* A fine paper grain, so the wide soft colours show no stripes. */
+.pc-tree__grain {
+  opacity: 0.16;
+  background-size: 180px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .62 0 0 0 0 .2 0 0 0 0 .32 0 0 0 .55 -.12'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Small text that lies on the wall itself gets a soft patch of light, so a leaf behind it never makes it hard to read. */
+.pc-auth-footer > span,
+.pc-page-sub,
+.pc-sync {
+  border-radius: 10px;
+  background: #FFEEF3;
+  box-shadow: 0 0 16px 9px #FFEEF3;
+}
+
+/* ---- Warm light ---- */
+.pc-warm-light {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 9999;
+  width: 520px;
+  height: 520px;
+  margin: -260px 0 0 -260px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: multiply;
+  background: radial-gradient(circle, rgba(250, 136, 119, 0.2) 0%, rgba(250, 160, 150, 0.12) 28%, rgba(242, 175, 198, 0.06) 50%, rgba(255, 255, 255, 0) 70%);
+  will-change: transform;
+}
+
+/* ---- Less movement, high contrast, print ---- */
+@media (prefers-reduced-motion: reduce) {
+  .pc-tree__branch { animation: none; transition: none; }
+}
+@media (forced-colors: active) {
+  .pc-backdrop, .pc-warm-light { display: none; }
+}
+@media print {
+  .pc-backdrop, .pc-warm-light { display: none; }
+}
