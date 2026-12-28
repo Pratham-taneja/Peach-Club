@@ -171,6 +171,28 @@ COMMIT;
 UPDATE deletion_requests SET completed_at = now(), person_id = NULL WHERE code = '<code>';  -- not one of ours
 ```
 
+## What creators tell about themselves (M8)
+
+Explained in [`../docs/M8-DESIGN.md`](../docs/M8-DESIGN.md). In the code: `modules/creators/profile_rules.py` (what may be
+written), `places.py` (one name per city), `service.py` (saving). The page's lists of cities and languages have to match
+these; a test compares them. The text next to "Let brands find me" has a version, `DISCOVERY_NOTICE`: change both together.
+
+**Checking past brand work.** Nobody but us can mark an entry as checked. Look at the oldest ones, as `peachclub_app`:
+
+```sql
+SELECT w.id, c.handle, w.brand, w.year, w.url FROM brand_work w JOIN creators c ON c.id = w.creator_id
+  WHERE w.checked_at IS NULL AND c.status = 'active' ORDER BY w.updated_at LIMIT 20;
+```
+
+Open the link. Is the post on the creator's own connected account, does it show the brand, does the year fit? Then mark it,
+with the values you looked at. `UPDATE 0` means the creator changed it meanwhile: look again.
+
+```sql
+UPDATE brand_work SET checked_at = now() WHERE id = <id> AND brand = '<brand>' AND year = <year> AND url = '<url>';
+```
+
+Leave the ones you aren't sure about: they stay "Not checked yet". A creator's own change takes the mark away again.
+
 ## Layout
 
 ```

@@ -65,7 +65,7 @@ These take weeks, so start them now. The final review step needs a working sign-
 - [x] (owner, 2026-12-24) Login configuration "PeachClub Creator Login", ID `2659270551213860`: system-user access token, never expires, Instagram accounts only, `instagram_basic` + `instagram_manage_insights` only. Meta marks it "Instagram Login Compatible" and it is chosen under "API setup with Unified login".
 - [x] (owner, 2026-12-24) `IG_APP_ID`, `IG_APP_SECRET` and `IG_CONFIG_ID` are in `backend/.env`, and Meta accepts the ID and secret. Never put the secret in chat or GitHub. `IG_REDIRECT_URI` there is still a placeholder: set it with the live API or a tunnel.
 - [ ] App settings → Advanced: switch on "Require App Secret" (the backend already sends the proof).
-- [ ] Meta **Business Verification**. This usually needs business documents, so start early.
+- [x] (owner, 2026-12-28) Meta **Business Verification**.
 - [ ] App settings: privacy URL, terms URL. Once the API is live, also: "Data deletion request URL" `https://api.peachclub.live/api/v1/webhooks/meta/data-deletion` and "Deauthorize callback URL" `https://api.peachclub.live/api/v1/webhooks/meta/deauthorize`. Until then use `https://peachclub.live/data-deletion` as the data deletion instructions URL.
 - [x] (owner, 2026-12-24) Redirect URI `https://api.peachclub.live/api/v1/auth/instagram/callback`, also under Valid OAuth Redirect URIs.
 - [ ] Add a tester: a person with a role on the app and full control of a business portfolio **other than** "Peach Club" that holds a Professional Instagram account.
@@ -89,7 +89,8 @@ with a real creator account: needs the Instagram keys, and M5 for signing in).
 | [x] | **M6** Stats, background sync, disconnect, delete account, Meta's two callbacks, private media kit on `/welcome/`. Built and tested with stand-ins for Google and Meta (2026-12-25) | Deletion parts yes |
 | [ ] | **Test Meta's two callbacks with the real app** (remove PeachClub in Meta's settings; ask for deletion): does the `user_id` they send match the account we store? **Instagram sign-in stays closed until this works** | Yes |
 | [ ] | Publish the M6 versions of `privacy.html`, `data-deletion.html` and `welcome/` **together with the API**, not before: they describe buttons that need it | Yes |
-| [ ] | (owner) Accept YouTube's "Analytics & Reporting" terms, then set `YT_REPORTING_TERMS_ACCEPTED=true`. Until then YouTube shows no engagement rate or average views | Before public launch |
+| [x] | (owner, 2026-12-28) YouTube's "Analytics & Reporting" terms accepted and confirmed by Google; `YT_REPORTING_TERMS_ACCEPTED=true` is in the local `backend/.env` | Before public launch |
+| [ ] | Set `YT_REPORTING_TERMS_ACCEPTED=true` for the live API as well. Without it YouTube shows no engagement rate or average views | Before public launch |
 | [ ] | (lawyer) May we keep the platform's account id after access is withdrawn, so that the creator can still log in? | Before public launch |
 | [ ] | **M7** Docs, load test, remove the old prototype | Before public launch |
 | [ ] | **M8** Creator onboarding + dashboard pages | Before public launch |

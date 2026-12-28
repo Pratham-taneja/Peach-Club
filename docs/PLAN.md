@@ -171,7 +171,7 @@ Peach club/
 ├── backend/            # spec section 4 layout (peachclub-api)
 ├── frontend/
 │   ├── login/          # today's vanilla page, moved, API paths updated
-│   └── app/            # React + Vite: onboarding + dashboard (D2)
+│   └── welcome/        # dashboard, plain JavaScript (D2)
 ├── legacy/peachclub-social-connect/   # Node prototype, kept read-only for reference, deleted after M5
 └── docs/
 ```
@@ -192,7 +192,7 @@ Each milestone follows the loop the owner asked for:
 | M5 | Spec M5 auth + creators (+ eligibility gates, G7 notice) and **frontend login page rewired** | OAuth flow, every branch |
 | M6 | Spec M6 social endpoints + workers + Meta webhooks (+ durable `next_sync_at` scheduling, quota admission) | Concurrency, idempotency, outage recovery |
 | M7 | Docs, OpenAPI review, load test, delete `legacy/` | Completeness |
-| M8 | Onboarding + dashboard frontend (React) | UX, performance |
+| M8 | Dashboard, "Complete your profile", follower growth ([`M8-DESIGN.md`](M8-DESIGN.md)); plain JavaScript (D2) | UX, performance |
 
 Definition of done per milestone: spec section 12 checks **plus** Codex review findings resolved or explicitly
 accepted by the owner.
@@ -204,7 +204,7 @@ The owner takes **hosting (D4)** and delegated the rest to the recommendations b
 | ID | Decision | Status |
 |---|---|---|
 | D1 | Keep the eligibility gates (IG Professional + 1,000 followers, YT 2,000 public subscribers) as config values. | Decided |
-| D2 | Login page stays vanilla HTML/JS; onboarding + dashboard in React + Vite + generated OpenAPI client. | Decided |
+| D2 | Login page, sign-up and dashboard are plain HTML, CSS and JavaScript. Until 2026-12-28 the plan was React for the dashboard; what we built without it is small, fast and tested. | Changed by the owner 2026-12-28 |
 | D3 | The app supports a connection pooler such as RDS Proxy (`DB_STATEMENT_CACHE_SIZE=0` setting). Whether to run one is part of hosting. | Decided (app side) |
 | D4 | Compute platform, CDN, WAF, networking. | **Owner.** Must meet [`hosting-requirements.md`](hosting-requirements.md). **Chosen 2026-12-20:** split layout, site on Hostinger web hosting at `peachclub.live`, API on AWS at `api.peachclub.live` (section 11, "Split hosting layout"). |
 | D5 | Two-layer abuse control: an edge rate limit that doesn't depend on Redis (owner's hosting) + Redis app limits with in-process fallback (backend). | Decided |
@@ -473,7 +473,7 @@ Shivam's design (`origin/dashboard-ui-prototype`) on `/welcome/`, with M6's func
 | Lifetime views | YouTube: the channel's total. Instagram has none, so "Views so far" since the first month we have. |
 | Estimates | `app/modules/social/projection.py`: this month and the next at most, from at least 6 complete months in a row, always shown as an estimate with a range. Calculated when asked, never stored. For YouTube only with `YT_REPORTING_TERMS_ACCEPTED`. |
 | Cities | Instagram: followers. YouTube: views, as a share of all views. **To check with a real channel.** |
-| Not shown | Views by time of day (no platform tells us), public link (there is no public page yet), prices (Peach Pass). |
+| Not shown | Views by time of day (no platform tells us), public link (there is no public page yet), prices (the owner decides later how they are entered). |
 | Pictures | Loaded from YouTube's and Instagram's own servers, so `.htaccess` allows those in `img-src`. Instagram's addresses expire; the page then shows an empty frame. |
 | Release order | Migration 0004 and the API first, then the page. The old page works with the new API. |
 
