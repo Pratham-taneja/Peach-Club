@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from app.modules.social.metrics import MetricSummary
 
@@ -84,6 +85,7 @@ class Profile:
     avatar_url: str | None = None
     followers: int | None = None  # None when hidden
     content_count: int | None = None
+    lifetime_views: int | None = None  # YouTube only: Instagram has no such number
     uploads_playlist_id: str | None = None  # YouTube: where the channel's videos are listed
 
 
@@ -97,9 +99,31 @@ class Account:
 
 
 @dataclass(frozen=True, slots=True)
+class Post:
+    """One of the recent posts behind the averages, for the creator's own dashboard."""
+
+    id: str
+    published_at: datetime
+    format: str | None  # REELS, FEED, shorts or long
+    title: str | None
+    url: str | None
+    image_url: str | None
+    views: int | None
+    likes: int | None
+    comments: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class ContentStats:
     summary: MetricSummary
     raw: dict[str, Any]  # allow-listed numbers behind the summary (plan section 6); JSON-ready, never tokens
+    posts: list[Post] = field(default_factory=list)  # newest first
+
+
+@dataclass(frozen=True, slots=True)
+class MonthViews:
+    month: date  # its first day
+    views: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +157,10 @@ class SocialProvider(Protocol):
     async def fetch_profile(self, access_token: str, account_id: str) -> Profile: ...
     async def fetch_content_stats(self, access_token: str, profile: Profile) -> ContentStats: ...
     async def fetch_demographics(self, access_token: str, profile: Profile) -> list[DemographicSet]: ...
+    async def fetch_monthly_views(self, access_token: str, profile: Profile) -> list[MonthViews]:
+        """What the platform can still tell, the running month included. Like audiences, missing ones never fail a
+        sync."""
+        ...
 
 
 # --- Reading untrusted JSON: a missing or oddly typed value becomes None, never an exception -------------------
@@ -150,7 +178,7 @@ def as_text(value: object) -> str | None:
     """Non-empty text. Numbers are accepted because platforms send ids as either."""
     if isinstance(value, bool) or not isinstance(value, str | int):
         return None
-    return str(value).strip() or None
+    return str(value).replace("\x00", "").strip() or None  # Postgres refuses that character
 
 
 def as_count(value: object) -> int | None:
@@ -162,6 +190,30 @@ def as_count(value: object) -> int | None:
     except (ValueError, OverflowError):
         return None
     return count if count >= 0 else None
+
+
+MAX_TITLE = 140
+
+
+def as_title(value: object) -> str | None:
+    """The first line with text in it, shortened."""
+    lines = (line.strip() for line in value.replace("\x00", "").splitlines()) if isinstance(value, str) else iter(())
+    line = next((line for line in lines if line), None)
+    return line if line is None or len(line) <= MAX_TITLE else line[: MAX_TITLE - 1].rstrip() + "…"
+
+
+def as_link(value: object, *hosts: str) -> str | None:
+    """An https address on one of these hosts or below them. The page links to it, so anything else is dropped."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ""
+        plain = url.port is None and url.username is None
+    except ValueError:
+        return None
+    ours = any(host == allowed or host.endswith(f".{allowed}") for allowed in hosts)
+    return value if url.scheme == "https" and plain and ours else None
 
 
 def as_datetime(value: object) -> datetime | None:

@@ -109,6 +109,7 @@ class MetricSnapshot(Base):
     er_by_views: Mapped[Decimal | None] = mapped_column(Numeric)  # YouTube only
     sample_size: Mapped[int] = mapped_column(Integer)
     by_format: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    lifetime_views: Mapped[int | None] = mapped_column(BigInteger)  # YouTube only
     # An allow-listed subset of the platform response, never tokens (plan section 6).
     raw: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
@@ -134,6 +135,43 @@ class AudienceDemographic(Base):
     dimension: Mapped[str] = mapped_column(Text)
     # [{"key": "25-34", "value": 1234, "pct": 41.2}, ...], sorted by value, descending.
     data: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
+class AccountPost(Base):
+    """The recent posts behind the newest averages. Replaced as a whole by every sync, so there is no history."""
+
+    __tablename__ = "account_posts"
+
+    social_account_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("social_accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    post_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    captured_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    published_at: Mapped[datetime]
+    format: Mapped[str | None] = mapped_column(Text)  # REELS, FEED, shorts or long; null if unknown
+    title: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    image_url: Mapped[str | None] = mapped_column(Text)  # at the platform; Instagram's stop working after some days
+    views: Mapped[int | None] = mapped_column(BigInteger)
+    likes: Mapped[int | None] = mapped_column(BigInteger)
+    comments: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class MonthlyViews(Base):
+    """Views of the whole account per month. A sync corrects the months the platform still reports."""
+
+    __tablename__ = "monthly_views"
+    __table_args__ = (
+        CheckConstraint("extract(day from month) = 1", name="first_day"),
+        CheckConstraint("views >= 0", name="views_non_negative"),
+    )
+
+    social_account_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("social_accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    month: Mapped[date] = mapped_column(Date, primary_key=True)
+    views: Mapped[int] = mapped_column(BigInteger)
+    captured_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class ProviderQuotaUsage(Base):

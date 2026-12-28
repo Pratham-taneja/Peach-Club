@@ -636,3 +636,91 @@ async def test_stops_asking_once_too_many_posts_are_broken(provider: InstagramPr
     with pytest.raises(ProviderError):
         await provider.fetch_content_stats("tok", PROFILE)
     assert route.call_count < 3 * 3 + 9  # three attempts for each broken post, and not all of the other nine
+
+
+# --- Dashboard: posts and views per month ----------------------------------------------------------------------------
+
+
+@respx.mock
+async def test_posts_carry_what_the_dashboard_shows(provider: InstagramProvider) -> None:
+    media = fixture("instagram/media")
+    reel, photo = media["data"][0], media["data"][1]
+    reel |= {
+        "caption": "\n  Three tricks <b>\nmore",
+        "media_url": "https://video.cdninstagram.com/v.mp4",
+        "thumbnail_url": "https://scontent.cdninstagram.com/t.jpg",
+    }
+    photo |= {"media_url": "https://scontent.xx.fbcdn.net/p.jpg", "permalink": "javascript:alert(1)"}
+    mock_posts(spec_example, media)
+    first, second = (await provider.fetch_content_stats("tok", PROFILE)).posts
+    assert (first.format, first.title, first.views, first.likes) == ("REELS", "Three tricks <b>", 20_000, 500)
+    assert first.url == "https://www.instagram.com/p/fake/"
+    assert first.image_url == "https://scontent.cdninstagram.com/t.jpg"  # the picture, not the video
+    assert (second.format, second.title, second.url, second.views) == ("FEED", None, None, None)
+    assert second.image_url == "https://scontent.xx.fbcdn.net/p.jpg"
+
+
+def month_route(answer: Callable[[int, int], httpx.Response]) -> respx.Route:
+    def reply(request: httpx.Request) -> httpx.Response:
+        return answer(int(request.url.params["since"]), int(request.url.params["until"]))
+
+    return respx.get(f"{API}/{USER}/insights").mock(side_effect=reply)
+
+
+def total(value: int) -> httpx.Response:
+    return httpx.Response(200, json={"data": [{"name": "views", "total_value": {"value": value}}]})
+
+
+@respx.mock
+async def test_views_of_this_month_and_the_last(provider: InstagramProvider) -> None:
+    route = month_route(lambda since, until: total(until + 1 - since))  # one view a second shows any gap or overlap
+    months = await provider.fetch_monthly_views("tok", PROFILE)
+    assert [(item.month.isoformat(), item.views) for item in months] == [
+        ("2026-11-01", 30 * 86_400 + 3600),  # in California, where the clocks go back that month
+        ("2026-12-01", 22 * 86_400 + 4 * 3600),  # so far
+    ]
+    params = route.calls.last.request.url.params
+    assert (params["metric"], params["period"], params["metric_type"]) == ("views", "day", "total_value")
+
+
+@respx.mock
+async def test_a_month_with_a_missing_part_is_left_out(provider: InstagramProvider) -> None:
+    december = int(datetime(2026, 12, 1, 8, tzinfo=NOW.tzinfo).timestamp())  # midnight in California
+    empty = httpx.Response(200, json={"data": []})
+    month_route(lambda since, _: empty if since > december else total(5))
+    assert [item.month.month for item in await provider.fetch_monthly_views("tok", PROFILE)] == [11]
+
+
+@respx.mock
+async def test_an_expired_token_during_monthly_views_means_reconnect(provider: InstagramProvider) -> None:
+    month_route(lambda *_: meta_error(400, 190))
+    with pytest.raises(ProviderError) as caught:
+        await provider.fetch_monthly_views("tok", PROFILE)
+    assert caught.value.auth_error
+
+
+@respx.mock
+async def test_old_formats_have_no_name(provider: InstagramProvider) -> None:
+    media = fixture("instagram/media")
+    media["data"][0]["media_product_type"] = "IGTV"
+    mock_posts(spec_example, media)
+    first, second = (await provider.fetch_content_stats("tok", PROFILE)).posts
+    assert (first.format, second.format) == (None, "FEED")
+
+
+@respx.mock
+async def test_the_first_moment_of_a_month_asks_nothing_impossible() -> None:
+    route = month_route(lambda *_: total(5))
+    async with create_http_client() as client:
+        provider = InstagramProvider(
+            ProviderHttp(client, CircuitBreakers(None), sleep=no_sleep),
+            app_id="app-id",
+            app_secret="app-secret",
+            config_id="config-id",
+            redirect_uri="https://api.example/callback",
+            graph_version="v27.0",
+            now=lambda: datetime(2026, 12, 1, 8, 0, 0, 500_000, tzinfo=NOW.tzinfo),
+        )
+        assert [item.month.month for item in await provider.fetch_monthly_views("tok", PROFILE)] == [11]
+    asked = [call.request.url.params for call in route.calls]
+    assert all(int(params["since"]) <= int(params["until"]) for params in asked)

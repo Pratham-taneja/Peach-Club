@@ -20,7 +20,14 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from app.modules.creators.models import Creator
 from app.modules.social import schedule
-from app.modules.social.models import AudienceDemographic, DeletionRequest, MetricSnapshot, SocialAccount
+from app.modules.social.models import (
+    AccountPost,
+    AudienceDemographic,
+    DeletionRequest,
+    MetricSnapshot,
+    MonthlyViews,
+    SocialAccount,
+)
 from app.modules.social.providers.base import Platform
 from app.modules.social.schedule import Sessions
 from app.modules.social.tokens import ERASED
@@ -32,6 +39,7 @@ KEEP_NUMBERS = timedelta(days=730)
 KEEP_YOUTUBE_WITHOUT_TERMS = timedelta(days=30)
 KEEP_AUDIENCE = timedelta(days=30)  # only the newest is ever shown
 KEEP_YOUTUBE_PROFILE = timedelta(days=30)  # unless refreshed; YouTube's rule
+KEEP_POSTS = timedelta(days=30)  # unless refreshed; the same rule, and old Instagram pictures no longer load
 
 ACCOUNTS_AT_A_TIME = 20
 RETENTION_ACCOUNTS_AT_A_TIME = 200
@@ -52,7 +60,7 @@ async def lock_creator(db: AsyncSession, creator_id: uuid.UUID) -> str | None:
 
 
 async def erase_stats(db: AsyncSession, account_id: uuid.UUID) -> None:
-    for table in (MetricSnapshot, AudienceDemographic):
+    for table in (MetricSnapshot, AudienceDemographic, AccountPost, MonthlyViews):
         await db.execute(delete(table).where(table.social_account_id == account_id))
 
 
@@ -173,7 +181,12 @@ async def _erase_old_rows(db: Sessions, *, youtube_terms: bool) -> None:
                 if platform is Platform.YOUTUBE:
                     await _erase_stale_profiles(session, ids)
                 # per account, so the existing indexes find the rows
-                for table, age in ((MetricSnapshot, keep), (AudienceDemographic, KEEP_AUDIENCE)):
+                for table, age in (
+                    (MetricSnapshot, keep),
+                    (AudienceDemographic, KEEP_AUDIENCE),
+                    (AccountPost, KEEP_POSTS),
+                    (MonthlyViews, keep),
+                ):
                     await session.execute(
                         delete(table).where(table.social_account_id.in_(ids), table.captured_at < schedule.after(-age))
                     )

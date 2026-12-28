@@ -460,3 +460,27 @@ and parts of F7 and F8 above:
 | W3 | At most 3 retries | 5 min, 15 min, 1 h, then every 4 h; access refused twice means `needs_reconnect` | Outages last longer than 3 tries; a single refusal can be the platform's mistake |
 | W4 | `raw` platform answers in `metric_snapshots` | Left empty | Nothing reads them, and YouTube's 30-day rule would apply |
 | W5 | Disconnecting keeps the history | Erased after 6 days, unless connected again | Privacy policy, YouTube's rules |
+
+## Creator dashboard (first part of M8)
+
+Shivam's design (`origin/dashboard-ui-prototype`) on `/welcome/`, with M6's functions and only real data. Decisions:
+
+| Topic | Decision |
+|---|---|
+| Two platforms | One account at a time; the switch shows only with two or more accounts. Never added together: people overlap, and a "view" means something else on each platform. |
+| Posts | Table `account_posts`: the last 15 YouTube videos and 12 Instagram posts that M6 reads anyway, replaced at each sync. The page says so; it is no all-time list. YouTube: "Most viewed videos" and "Top Shorts" (3 minutes or less, YouTube doesn't mark Shorts). Instagram: "Top Reels". |
+| Views per month | Table `monthly_views`. YouTube gives past months at once. Instagram gives this month and the last, so it builds up. |
+| Lifetime views | YouTube: the channel's total. Instagram has none, so "Views so far" since the first month we have. |
+| Estimates | `app/modules/social/projection.py`: this month and the next at most, from at least 6 complete months in a row, always shown as an estimate with a range. Calculated when asked, never stored. For YouTube only with `YT_REPORTING_TERMS_ACCEPTED`. |
+| Cities | Instagram: followers. YouTube: views, as a share of all views. **To check with a real channel.** |
+| Not shown | Views by time of day (no platform tells us), public link (there is no public page yet), prices (Peach Pass). |
+| Pictures | Loaded from YouTube's and Instagram's own servers, so `.htaccess` allows those in `img-src`. Instagram's addresses expire; the page then shows an empty frame. |
+| Release order | Migration 0004 and the API first, then the page. The old page works with the new API. |
+
+Review by Gemini Helium (2026-12-28), 24 findings. Fixed: an unknown Instagram format broke the stats answer; city shares
+were measured against only the top 25 countries; Instagram's months now start at midnight in California, like Meta's days;
+NUL characters in names and titles; an Analytics API that isn't switched on is now logged; and in the page: late or
+repeated answers, no accounts, filters carried over to another account, expired sessions, needless redrawing, keyboard
+focus. Not changed: lock timeouts exist (`migrations/env.py`); the retention pages use the primary key; links are checked
+by the API; reserving YouTube quota before the token refresh, a refused Analytics call counting as withdrawn access, and
+emptying the page on `pagehide` are M6 decisions.

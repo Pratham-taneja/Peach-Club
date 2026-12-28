@@ -1,4 +1,5 @@
-/* The logged-in creator's page: media kit, connected accounts, two-factor authentication, leaving. */
+/* The logged-in creator's page: dashboard, content, media kit, connected accounts, two-factor authentication, leaving.
+   kit.js draws; this file asks the API and decides what buttons do. */
 (function () {
   "use strict";
 
@@ -15,19 +16,24 @@
   var me = null;
   var asking = ""; // "disable" or "recovery-codes"
   var accounts = null; // with their numbers; null until they arrive
-  var audiences = {}; // by account id: {asOf, rows}
+  var details = {}; // by account id: {asOf, stats}: audience, posts and views. Never mixed: each account has its own
+  var shown = null; // id of the account the dashboard and the content list show
+  var view = "dashboard";
+  var format = "all";
   var slow = false; // stopped waiting for numbers that are on their way
+  var drawn = {}; // what each part of the page was last drawn from
   var leaving = null; // the account being disconnected
+  var opener = null; // the button that asked for it
   var timer = 0;
   var round = 0; // of looking at the numbers: answers from an earlier round are out of date
-  var loading = {}; // audiences on their way, by account id
+  var loading = {}; // details on their way, by account id
 
   function el(id) { return document.getElementById(id); }
 
   /** At the top of the page, or at the end of the form it belongs to. */
   function showStatus(text, tone, form) {
     if (form) form.append(el("status"));
-    else document.querySelector(".pc-welcome").prepend(el("status"));
+    else document.querySelector(".pc-shell").prepend(el("status"));
     el("status").textContent = text;
     el("status").className = "pc-status" + (tone ? " is-" + tone : "");
     el("status").hidden = !text;
@@ -87,10 +93,12 @@
     api.get("/me").then(
       function (data) {
         me = data;
-        el("loading").hidden = true;
+        el("loader").hidden = true;
         el("content").hidden = false;
+        el("dock").hidden = false;
         el("log-out").hidden = false;
-        el("title").textContent = "Hi, @" + me.handle;
+        el("nav-handle").textContent = "@" + me.handle;
+        showLanes();
         showAccounts();
         loadKit();
         showPanel(me.two_factor.enabled ? "on" : "off");
@@ -104,7 +112,70 @@
     );
   }
 
-  /* ---- Media kit ------------------------------------------------------------------------------------------------ */
+  /* ---- Views and the account switch --------------------------------------------------------------------------------- */
+
+  function openView(name) {
+    view = name;
+    ["dashboard", "content", "kit", "account"].forEach(function (other) { el("view-" + other).hidden = other !== name; });
+    document.querySelectorAll("[data-view]").forEach(function (button) {
+      var on = button.getAttribute("data-view") === name;
+      button.classList.toggle("is-active", on);
+      if (on) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+    drawSwitch();
+    window.scrollTo(0, 0);
+  }
+
+  document.querySelectorAll("[data-view]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      showStatus(""); // it was about the view they leave
+      openView(button.getAttribute("data-view"));
+    });
+  });
+
+  function current() {
+    return (accounts || []).filter(function (account) { return account.id === shown; })[0] || null;
+  }
+
+  /** A filter or search for one account means nothing for another. */
+  function show(id) {
+    shown = id;
+    format = "all";
+    el("post-search").value = "";
+  }
+
+  /** Whether a part of the page has to be drawn again. Drawing it for nothing would lose the reader's place in it. */
+  function changed(part, what) {
+    var key = JSON.stringify(what);
+    if (drawn[part] === key) return false;
+    drawn[part] = key;
+    return true;
+  }
+
+  /** Only with something to choose, and only where one account is shown at a time. */
+  function drawSwitch() {
+    var box = el("switch");
+    box.hidden = !accounts || accounts.length < 2 || (view !== "dashboard" && view !== "content");
+    if (!changed("switch", [shown, accounts])) return;
+    box.textContent = "";
+    (accounts || []).forEach(function (account) {
+      var twins = accounts.filter(function (other) { return other.platform === account.platform; }).length > 1;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "pc-plat-switch__btn" + (account.id === shown ? " is-active" : "");
+      button.textContent = twins ? kit.name(account) : PLATFORMS[account.platform];
+      button.setAttribute("aria-pressed", String(account.id === shown));
+      button.addEventListener("click", function () {
+        show(account.id);
+        draw();
+        box.querySelector(".is-active").focus();
+      });
+      box.append(button);
+    });
+  }
+
+  /* ---- Numbers ------------------------------------------------------------------------------------------------------ */
 
   function stopLooking() {
     clearTimeout(timer);
@@ -129,42 +200,101 @@
         timer = setTimeout(function () { look(times + 1); }, WAITS[times] * 1000);
       }
       slow = waiting && times >= WAITS.length;
-      drawKit();
+      if (!current()) show(accounts.length ? accounts[0].id : null);
+      draw();
       showAccounts();
-      accounts.forEach(loadAudience);
+      accounts.forEach(loadDetails);
     }, function (error) {
       if (mine !== round) return;
       if (error.code === "not_authenticated") return api.go("/login/");
       if (accounts) return; // what is on the screen is still right
       var again = document.createElement("button");
       again.type = "button";
-      again.className = "pc-plain-btn";
+      again.className = "pc-tool-btn";
       again.textContent = "Try again";
       again.addEventListener("click", loadKit);
       var text = document.createElement("p");
       text.textContent = "We can't show your numbers right now. " + api.message(error.code);
-      el("kit").replaceChildren(text, again);
+      delete drawn.dashboard;
+      el("dashboard").replaceChildren(text, again);
     });
   }
 
-  function drawKit() {
-    if (!el("kit")) return; // the account was just deleted
-    var rows = {};
-    Object.keys(audiences).forEach(function (id) { rows[id] = audiences[id].rows; });
-    kit.draw(el("kit"), me, accounts, rows, { slow: slow, onUpdate: updateNow });
+  function statsOf(account) {
+    var known = details[account.id];
+    return known && known.stats; // undefined while loading, null if that failed
   }
 
-  function loadAudience(account) {
-    var known = audiences[account.id];
-    if (!account.numbers || loading[account.id] || (known && known.asOf === account.numbers.as_of)) return;
+  function draw() {
+    if (!el("content") || !accounts) return; // the account was just deleted, or nothing has arrived yet
+    drawSwitch();
+    var account = current();
+    var options = {
+      slow: slow, onUpdate: updateNow, readiness: readiness(), onReady: function () { openView("account"); }
+    };
+    if (changed("dashboard", [account, account && String(statsOf(account)), account && details[account.id], slow, options.readiness])) {
+      kit.dashboard(el("dashboard"), el("sync"), account, account && statsOf(account), options);
+    }
+    drawPosts();
+    kit.sheet(el("kit"), me, accounts, statsOf);
+  }
+
+  /** What makes a kit complete, all things the creator can do on this page. */
+  function readiness() {
+    var platforms = {};
+    accounts.forEach(function (account) { if (account.status === "active") platforms[account.platform] = true; });
+    var count = Object.keys(platforms).length;
+    return [
+      { done: true, points: 40, todo: "" },
+      { done: me.lanes.length > 0, points: 15, todo: "Choose your lanes" },
+      { done: count > 0, points: 15, todo: "Connect an account" },
+      { done: count > 1, points: 15, todo: "Connect your second platform" },
+      { done: me.two_factor.enabled, points: 15, todo: "Turn on two-factor authentication" }
+    ];
+  }
+
+  function drawPosts() {
+    var account = current();
+    var stats = account && statsOf(account);
+    if (!changed("posts", [account, String(stats), stats, format, el("post-search").value])) return;
+    var choices = account ? kit.formats(account.platform) : [];
+    el("content-sub").textContent = kit.sample(account, stats);
+    el("formats").textContent = "";
+    [["all", "All"]].concat(choices).forEach(function (choice) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "pc-fpill" + (choice[0] === format ? " is-active" : "");
+      button.textContent = choice[1];
+      button.setAttribute("aria-pressed", String(choice[0] === format));
+      button.addEventListener("click", function () {
+        format = choice[0];
+        drawPosts();
+        el("formats").querySelector(".is-active").focus();
+      });
+      el("formats").append(button);
+    });
+    kit.posts(el("posts"), account, stats, { format: format, search: el("post-search").value });
+  }
+
+  el("post-search").addEventListener("input", drawPosts);
+
+  function loadDetails(account) {
+    var known = details[account.id];
+    var asOf = account.numbers && account.numbers.as_of;
+    if (!account.numbers || loading[account.id] || (known && known.asOf === asOf)) return;
     loading[account.id] = true;
     api.get("/me/social-accounts/" + account.id + "/stats").then(function (stats) {
-      audiences[account.id] = { asOf: account.numbers.as_of, rows: stats.audience };
-    }, function () {
-      audiences[account.id] = known || { asOf: null, rows: null }; // tried again at the next look
-    }).then(function () {
+      return { asOf: asOf, stats: stats };
+    }, function (error) {
+      if (error.code === "not_authenticated") api.go("/login/");
+      return known || { asOf: null, stats: null }; // tried again at the next look
+    }).then(function (answer) {
       delete loading[account.id];
-      drawKit();
+      var now = (accounts || []).filter(function (other) { return other.id === account.id; })[0];
+      if (!now) return; // disconnected meanwhile
+      details[account.id] = answer;
+      draw();
+      if (answer.asOf === asOf && now.numbers && now.numbers.as_of !== asOf) loadDetails(now); // newer ones came meanwhile
     });
   }
 
@@ -182,28 +312,40 @@
       var mine = all.filter(function (account) { return account.platform === platform; });
       mine.forEach(function (account) {
         var working = account.status === "active";
-        var row = addRow(list, kit.name(account), PLATFORMS[platform] + (working ? "" : ": needs connecting again"));
+        var row = addRow(list, platform, kit.name(account),
+          PLATFORMS[platform] + (working ? ": connected" : ": needs connecting again"));
         if (!working) addConnect(row, platform, "Reconnect");
         if (account.id && all.length > 1) addDisconnect(row, account);
       });
-      if (!mine.length) addConnect(addRow(list, PLATFORMS[platform], "Not connected"), platform, "Connect");
+      if (!mine.length) addConnect(addRow(list, platform, PLATFORMS[platform], "Not connected"), platform, "Connect");
     });
   }
 
-  function addRow(list, name, note) {
+  function addRow(list, platform, name, note) {
     var row = document.createElement("li");
-    var text = document.createElement("span");
-    var small = document.createElement("small");
+    var left = document.createElement("div");
+    var icon = document.createElement("span");
+    var text = document.createElement("div");
+    var title = document.createElement("span");
+    var small = document.createElement("span");
+    row.className = "pc-acc-row";
+    left.className = "pc-acc-left";
+    icon.className = "pc-acc-icon";
+    title.className = "pc-acc-name";
+    small.className = "pc-acc-sub";
+    icon.append(kit.icon(platform));
+    title.textContent = name;
     small.textContent = note;
-    text.append(name, small);
-    row.append(text);
+    text.append(title, small);
+    left.append(icon, text);
+    row.append(left);
     list.append(row);
     return row;
   }
 
   function addConnect(row, platform, label) {
     var link = document.createElement("a");
-    link.className = "pc-plain-btn";
+    link.className = "pc-tool-btn";
     link.href = api.startUrl(platform, { mode: "connect" });
     link.textContent = label;
     link.setAttribute("aria-label", label + " " + PLATFORMS[platform]);
@@ -213,10 +355,13 @@
   function addDisconnect(row, account) {
     var button = document.createElement("button");
     button.type = "button";
-    button.className = "pc-plain-btn";
+    button.className = "pc-tool-btn";
     button.textContent = "Disconnect";
     button.setAttribute("aria-label", "Disconnect " + PLATFORMS[account.platform] + " " + kit.name(account));
-    button.addEventListener("click", function () { askDisconnect(account); });
+    button.addEventListener("click", function () {
+      opener = button;
+      askDisconnect(account);
+    });
     row.append(button);
   }
 
@@ -240,7 +385,11 @@
     el("disconnect-code").value = "";
   }
 
-  el("disconnect-cancel").addEventListener("click", function () { closeDisconnect(); showStatus(""); });
+  el("disconnect-cancel").addEventListener("click", function () {
+    closeDisconnect();
+    showStatus("");
+    opener.focus();
+  });
 
   el("disconnect").addEventListener("submit", function (event) {
     event.preventDefault();
@@ -250,7 +399,10 @@
     run(el("disconnect"), api.post("/me/social-accounts/" + account.id + "/disconnect", { code: code || null })
       .then(function (answer) {
         closeDisconnect();
-        accounts = accounts.filter(function (other) { return other.id !== account.id; });
+        accounts = (accounts || me.accounts).filter(function (other) { return other.id !== account.id; });
+        delete details[account.id];
+        if (!current()) show(accounts.length ? accounts[0].id : null);
+        draw();
         showAccounts();
         showStatus(kit.name(account) + " is disconnected.", "success");
         addSettingsLinks(answer.access_left);
@@ -270,6 +422,47 @@
     });
   }
 
+  /* ---- Lanes ---------------------------------------------------------------------------------------------------------- */
+
+  function laneBoxes() { return Array.from(el("lanes-chips").querySelectorAll("input")); }
+
+  function showLanes() {
+    el("lanes-display").textContent = "";
+    me.lanes.forEach(function (lane) { el("lanes-display").append(kit.lane(lane)); });
+  }
+
+  function editLanes(open) {
+    el("edit-lanes-btn").setAttribute("aria-expanded", String(open));
+    el("edit-lanes-btn").hidden = open;
+    el("lanes-drawer").classList.toggle("is-open", open);
+    el("lanes-drawer").inert = !open;
+    laneBoxes().forEach(function (box) { box.checked = me.lanes.indexOf(box.value) !== -1; });
+    countLanes();
+    (open ? laneBoxes()[0] : el("edit-lanes-btn")).focus();
+  }
+
+  function countLanes() {
+    var picked = laneBoxes().filter(function (box) { return box.checked; }).length;
+    el("lanes-count").textContent = picked + " of 3";
+    laneBoxes().forEach(function (box) { box.disabled = !box.checked && picked >= 3; });
+  }
+
+  el("lanes-chips").addEventListener("change", countLanes);
+  el("edit-lanes-btn").addEventListener("click", function () { showStatus(""); editLanes(true); });
+  el("cancel-lanes-btn").addEventListener("click", function () { showStatus(""); editLanes(false); });
+  el("lanes-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    var picked = laneBoxes().filter(function (box) { return box.checked; }).map(function (box) { return box.value; });
+    if (!picked.length) return showStatus("Pick at least one lane.", "error", el("lanes-form"));
+    run(el("lanes-form"), api.patch("/me", { lanes: picked }).then(function (answer) {
+      me.lanes = answer.lanes;
+      showLanes();
+      editLanes(false);
+      draw();
+      showStatus("Your lanes are saved.", "success");
+    }));
+  });
+
   /* ---- Deleting the account ---------------------------------------------------------------------------------------- */
 
   function showDelete(open) {
@@ -285,7 +478,10 @@
     el("delete-code-field").hidden = !me.two_factor.enabled;
     el("delete-handle").focus();
   });
-  el("delete-cancel").addEventListener("click", function () { showDelete(false); });
+  el("delete-cancel").addEventListener("click", function () {
+    showDelete(false);
+    el("delete-open").focus();
+  });
 
   el("delete").addEventListener("submit", function (event) {
     event.preventDefault();
@@ -302,7 +498,7 @@
       showStatus("Your account is deleted, and we erase everything in it within 7 days.", "success");
       addSettingsLinks(answer.access_left);
       el("content").remove();
-      el("log-out").hidden = true;
+      ["log-out", "switch", "dock"].forEach(function (id) { el(id).hidden = true; });
     }));
   });
 
@@ -320,6 +516,7 @@
     if (!el("content")) return; // the account was just deleted
     forgetSecrets();
     el("content").hidden = true;
+    el("nav-handle").textContent = "";
   });
   window.addEventListener("pageshow", function (event) {
     if (event.persisted) window.location.reload();
@@ -331,6 +528,7 @@
     PANELS.forEach(function (panel) { el("two-factor-" + panel).hidden = panel !== name; });
     var left = me.two_factor.recovery_codes_left;
     el("codes-left").textContent = left === 1 ? "1 recovery code left" : left + " recovery codes left";
+    draw(); // it counts towards the kit's readiness
   }
 
   function showCodes(codes) {
@@ -345,6 +543,7 @@
     el("download-codes").href = URL.createObjectURL(new Blob(["peach club. recovery codes\n\n" + text]));
     me.two_factor = { enabled: true, recovery_codes_left: codes.length };
     showPanel("codes");
+    el("copy-codes").focus();
   }
 
   el("turn-on").addEventListener("click", function () {
@@ -353,6 +552,7 @@
       el("copy-key").onclick = function () { copy(el("copy-key"), setup.secret); };
       el("open-app").href = setup.uri;
       showPanel("setup");
+      el("copy-key").focus();
     }));
   });
 
@@ -397,7 +597,9 @@
     button.addEventListener("click", function () {
       forgetSecrets();
       showStatus("");
-      showPanel(me.two_factor.enabled ? "on" : "off");
+      var panel = me.two_factor.enabled ? "on" : "off";
+      showPanel(panel);
+      el("two-factor-" + panel).querySelector("button").focus();
     });
   });
 

@@ -1,4 +1,4 @@
-"""Fetching optional audience breakdowns, shared by all providers."""
+"""Fetching optional extras (audience breakdowns, views per month), shared by all providers."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Iterable
 
 import structlog
 
-from app.modules.social.providers.base import DemographicSet, ProviderError
+from app.modules.social.providers.base import DemographicSet, ErrorKind, MonthViews, ProviderError
 
 log = structlog.get_logger(__name__)
 
@@ -21,14 +21,24 @@ async def collect_demographics(
       breakdowns stay visible, and the next sync tries again.
     - Expired token: raise, because the account must be reconnected.
     """
-    collected: list[DemographicSet] = []
+    return [item for item in await _collect(fetches) if item.data]
+
+
+async def collect_months(fetches: Iterable[Callable[[], Awaitable[list[MonthViews]]]]) -> list[MonthViews]:
+    """The same for views per month."""
+    return await _collect(fetches)
+
+
+async def _collect[T](fetches: Iterable[Callable[[], Awaitable[list[T]]]]) -> list[T]:
+    collected: list[T] = []
     for fetch in fetches:
         try:
-            collected += [item for item in await fetch() if item.data]
+            collected += await fetch()
         except ProviderError as error:
             if error.auth_error:
                 raise
+            if error.kind is not ErrorKind.REJECTED:  # e.g. an API not switched on: we have to see that
+                log.warning("extras_incomplete", platform=error.platform.value, kind=error.kind.value)
             if error.transient:
-                log.warning("demographics_incomplete", platform=error.platform.value, kind=error.kind.value)
                 break
     return collected

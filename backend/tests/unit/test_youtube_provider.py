@@ -194,6 +194,7 @@ async def test_profile(provider: YouTubeProvider) -> None:
         avatar_url="https://yt3.ggpht.com/fake=s800",
         followers=84_500,
         content_count=212,
+        lifetime_views=9_000_000,
         uploads_playlist_id="UUfakeChannel01",
     )
     request = route.calls.last.request
@@ -468,3 +469,73 @@ async def test_another_channel_never_overwrites_this_one(provider: YouTubeProvid
 
 def test_a_token_without_an_expiry_is_refreshed(provider: YouTubeProvider) -> None:
     assert provider.needs_refresh(token_set(expires_at=None))
+
+
+# --- Dashboard: posts, cities, views per month ---------------------------------------------------------------------
+
+
+@respx.mock
+async def test_posts_carry_what_the_dashboard_shows(provider: YouTubeProvider) -> None:
+    videos = fixture("youtube/videos")
+    videos["items"][1]["snippet"] |= {
+        "title": "Desk setup",
+        "thumbnails": {"medium": {"url": "https://i.ytimg.com/vi/a/mqdefault.jpg"}},
+    }
+    videos["items"][2]["snippet"]["thumbnails"] = {"medium": {"url": "https://evil.example/x.jpg"}}
+    respx.get(f"{API}/playlistItems").respond(json=fixture("youtube/playlist_items"))
+    respx.get(f"{API}/videos").respond(json=videos)
+    short, long = (await provider.fetch_content_stats("tok", PROFILE)).posts  # not the new, live or private one
+    assert (short.format, short.title, short.views) == ("shorts", "Desk setup", 30_000)
+    assert short.url == "https://www.youtube.com/watch?v=vid-short"
+    assert short.image_url == "https://i.ytimg.com/vi/a/mqdefault.jpg"
+    assert (long.format, long.image_url) == ("long", None)
+
+
+@respx.mock
+async def test_lifetime_views(provider: YouTubeProvider) -> None:
+    body = fixture("youtube/channels")
+    body["items"][0]["statistics"]["viewCount"] = "123456789012"
+    respx.get(f"{API}/channels").respond(json=body)
+    assert (await provider.fetch_profile("tok", CHANNEL)).lifetime_views == 123_456_789_012
+
+
+@respx.mock
+async def test_city_shares_are_of_all_views_not_just_the_top_cities(provider: YouTubeProvider) -> None:
+    answers = {
+        "ageGroup,gender": [],
+        "country": [["IN", 600], ["US", 270]] + [[f"X{n}", 1] for n in range(130)] + [["AE", -10]],
+        "city": [["Mumbai", 100], ["Delhi", 50], ["/m/04vmp", 40]],
+    }
+    route = respx.get(REPORTS).mock(
+        side_effect=lambda request: httpx.Response(200, json={"rows": answers[request.url.params["dimensions"]]})
+    )
+    *_, countries, cities = await provider.fetch_demographics("tok", PROFILE)
+    assert len(countries.data) == 25
+    assert (cities.audience, cities.dimension) == ("viewers", "city")
+    assert [(row["key"], row["pct"]) for row in cities.data] == [("Mumbai", 10.0), ("Delhi", 5.0)]
+    params = route.calls.last.request.url.params  # Google requires both of these for cities
+    assert (params["sort"], params["maxResults"]) == ("-views", "25")
+
+
+@respx.mock
+async def test_no_city_shares_without_the_total(provider: YouTubeProvider) -> None:
+    route = reports(httpx.Response(200, json={"rows": []}), httpx.Response(403))
+    assert await provider.fetch_demographics("tok", PROFILE) == []
+    assert route.call_count == 2  # cities weren't even asked for
+
+
+@respx.mock
+async def test_views_per_month(provider: YouTubeProvider) -> None:
+    rows = [["2026-11", 5000], ["2026-12", 1200], ["soon", 1], ["2026-10", -4]]
+    route = respx.get(REPORTS).respond(json={"rows": rows})
+    months = await provider.fetch_monthly_views("tok", PROFILE)
+    assert [(item.month.isoformat(), item.views) for item in months] == [("2026-11-01", 5000), ("2026-12-01", 1200)]
+    params = route.calls.last.request.url.params
+    assert (params["dimensions"], params["startDate"], params["endDate"]) == ("month", "2025-01-01", "2026-12-01")
+
+
+@respx.mock
+@pytest.mark.parametrize("answer", [httpx.Response(503), google_error(403, "forbidden"), httpx.Response(200, json={})])
+async def test_missing_months_never_fail_a_sync(provider: YouTubeProvider, answer: httpx.Response) -> None:
+    respx.get(REPORTS).mock(return_value=answer)
+    assert await provider.fetch_monthly_views("tok", PROFILE) == []

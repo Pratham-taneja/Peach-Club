@@ -28,7 +28,14 @@ async def purge(store: Store, *, youtube_terms: bool = True) -> None:
 async def with_stats(store: Store, account: uuid.UUID) -> uuid.UUID:
     await store.snapshot(account)
     await store.audience(account, "country")
+    await store.conn.execute(
+        "INSERT INTO account_posts (social_account_id, post_id, published_at) VALUES ($1, 'p', now())", account
+    )
+    await store.conn.execute("INSERT INTO monthly_views VALUES ($1, '2026-11-01', 5)", account)
     return account
+
+
+STATS = ("metric_snapshots", "audience_demographics", "account_posts", "monthly_views")
 
 
 async def ask(store: Store, account: uuid.UUID, kind: str) -> None:
@@ -51,9 +58,10 @@ async def test_a_disconnected_account_goes_completely(store: Store) -> None:
     waiting = await with_stats(store, await store.account(creator=creator, status="revoked", delete_after=LATER))
     await purge(store)
     assert await store.row(gone) is None
-    assert await store.count("metric_snapshots", gone) == 0
-    for account in (kept, waiting):
-        assert await store.count("metric_snapshots", account) == 1
+    for table in STATS:
+        assert await store.count(table, gone) == 0
+        for account in (kept, waiting):
+            assert await store.count(table, account) == 1
     assert await exists(store, creator)
 
 
@@ -72,6 +80,7 @@ async def test_after_withdrawn_access_only_the_way_to_log_in_stays(store: Store)
     before = await store.row(account)
     await ask(store, account, "deauthorize")
     await purge(store)
+    assert [await store.count(table, account) for table in STATS] == [0, 0, 0, 0]
     row = await store.row(account)
     assert row is not None
     assert before is not None
@@ -182,6 +191,20 @@ async def test_old_numbers_go(store: Store, platform: Platform, terms: bool, kep
     await purge(store, youtube_terms=terms)
     assert await ages(store, "metric_snapshots", account) == kept
     assert await ages(store, "audience_demographics", account) == [1]
+
+
+async def test_posts_nobody_could_refresh_go(store: Store) -> None:
+    for platform in (YT, IG):
+        account = await store.account(platform, last_synced_at=PAST)
+        for days in (29, 31):
+            await store.conn.execute(
+                "INSERT INTO account_posts (social_account_id, post_id, published_at, captured_at) "
+                "VALUES ($1, $2::int::text, now(), now() - make_interval(days => $2))",
+                account,
+                days,
+            )
+        await purge(store)
+        assert await ages(store, "account_posts", account) == [29]
 
 
 async def test_a_youtube_profile_nobody_could_refresh_goes(store: Store) -> None:
