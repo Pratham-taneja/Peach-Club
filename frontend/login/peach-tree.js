@@ -5,9 +5,11 @@
 
    - Sharp at any size: each branch is drawn once, at the screen's own pixel density, and drawn again
      only when the window changes size a lot.
-   - Cheap while it moves: nothing is redrawn. The browser only turns the finished pictures (CSS).
+   - Cheap while it sways: nothing is redrawn. The browser only turns the finished pictures (CSS).
+   - Alive near the mouse: leaves bend away from the cursor, get carried along when it brushes past, and
+     swing back to rest. Only branches with a moving leaf are put together again, from ready-made leaves.
    - Never in the way: drawing waits until the page is idle, one branch at a time.
-   - People who ask for less movement get the same tree, standing still (backdrop.css).
+   - People who ask for less movement get the same tree, standing still (backdrop.css and calm below).
 */
 (function () {
   "use strict";
@@ -30,12 +32,18 @@
   var RIB = "rgba(255,236,239,.9)", VEIN = "rgba(255,240,243,.5)", GROOVE = "rgba(158,58,90,.17)", RIM = "rgba(170,66,97,.42)";
   var BARK = { dark: "#94445C", mid: "#BB6C82", light: "#EBB4C0" };
 
+  /* How leaves answer the mouse. reach: pixels around the cursor. push, most: radians. wind: radians for
+     each pixel a second. stiff and drag: how fast a leaf swings back, and how soon it stops swinging. */
+  var TOUCH = { reach: 150, push: 0.34, wind: 0.00034, most: 0.6, stiff: 62, drag: 6.4 };
+  var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+
   /* ---------- small helpers ---------- */
   // The same numbers every time, so the tree looks the same on every visit.
   function dice(seed) {
     return function () { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   }
   function mix(from, to, k) { return from.map(function (value, i) { return value + (to[i] - value) * k; }); }
+  function within(low, value, high) { return Math.max(low, Math.min(high, value)); }
   function css(color) { return "rgb(" + color.map(Math.round).join(",") + ")"; }
   // How much sun a surface gets that faces `angle` (radians): 0 is turned away, 1 is full sun.
   function sunOn(angle) { return 0.5 + 0.5 * (Math.cos(angle) * SUN.x + Math.sin(angle) * SUN.y); }
@@ -178,39 +186,104 @@
         // Leaves hang: each one bends down, wherever it points.
         wide: length * (0.115 + roll() * 0.03), bend: length * (Math.cos(angle + facing) * (0.12 + roll() * 0.14) + (roll() - 0.5) * 0.1),
         open: roll() < 0.5 ? [1, turned] : [turned, 1], warm: roll(),
-        shadow: { x: -SUN.x * 3.5, y: -SUN.y * 3.5 }
+        shadow: { x: -SUN.x * 3.5, y: -SUN.y * 3.5 },
+        bent: 0, speed: 0, give: 0.8 + (i * 7 % 5) * 0.1, picture: null // how it answers the mouse
       });
+    }
+    var across = facing + Math.PI / 2, sunny = sunOn(across) > 0.5 ? 1 : -1, scale = 1;
+
+    function put(pen, leaf) {
+      // Shadows ignore pen.rotate(), so their direction is turned back by the branch's own turn.
+      var c = Math.cos(-facing), s = Math.sin(-facing), away = leaf.shadow;
+      var stalk = leaf.length * 0.07;
+      pen.save();
+      pen.translate(leaf.at.x, leaf.at.y);
+      pen.rotate(leaf.local);
+      pen.strokeStyle = BARK.mid;
+      pen.lineWidth = 2.2;
+      pen.lineCap = "round";
+      pen.beginPath();
+      pen.moveTo(0, 0);
+      pen.lineTo(stalk + 1, 0);
+      pen.stroke();
+      pen.translate(stalk, 0);
+      drawLeaf(pen, Object.assign({}, leaf, { shadow: { x: away.x * c - away.y * s, y: away.x * s + away.y * c } }), scale);
+      pen.restore();
+    }
+
+    // Some leaves lie behind the wood and some in front of it.
+    function paint(pen, one) {
+      leaves.forEach(function (leaf, i) { if (i % 3) one(leaf); });
+      pen.setTransform(scale, 0, 0, scale, 0, 0);
+      drawWood(pen, point, slope, Math.max(7, item.leaf * 0.066), sunny, dice(item.length + item.leaves));
+      leaves.forEach(function (leaf, i) { if (i % 3 === 0) one(leaf); });
+    }
+
+    // A ready-made picture of one leaf, cut to its size, at the same sharpness as the branch.
+    function cut(leaf) {
+      var c = Math.cos(leaf.local), s = Math.sin(leaf.local), room = leaf.wide * 1.3 + 8, xs = [], ys = [];
+      [-6, leaf.length * 1.07 + 6].forEach(function (x) {
+        [Math.min(0, leaf.bend) - room, Math.max(0, leaf.bend) + room].forEach(function (y) {
+          xs.push((leaf.at.x + x * c - y * s) * scale);
+          ys.push((leaf.at.y + x * s + y * c) * scale);
+        });
+      });
+      var picture = document.createElement("canvas"), pen = picture.getContext("2d");
+      var x = Math.floor(Math.min.apply(null, xs)), y = Math.floor(Math.min.apply(null, ys));
+      picture.width = Math.ceil(Math.max.apply(null, xs)) - x;
+      picture.height = Math.ceil(Math.max.apply(null, ys)) - y;
+      if (!pen) return null;
+      pen.setTransform(scale, 0, 0, scale, -x, -y);
+      put(pen, leaf);
+      return { canvas: picture, x: x, y: y };
+    }
+
+    // The angle a leaf wants to have, in radians from its rest. `mouse` is in this branch's own units.
+    function wish(leaf, mouse) {
+      var c = Math.cos(leaf.local), s = Math.sin(leaf.local), dx = mouse.x - leaf.at.x, dy = mouse.y - leaf.at.y;
+      var along = dx * c + dy * s, off = dy * c - dx * s; // the cursor seen from the leaf: how far along, and to which side
+      var gap = Math.hypot(along - within(0, along, leaf.length), off) / mouse.reach;
+      if (gap >= 1) return 0;
+      var force = (1 - gap) * (1 - gap) * leaf.give, wind = mouse.windY * c - mouse.windX * s;
+      return within(-TOUCH.most, force * (wind * TOUCH.wind * 3 - within(-1, off / 24, 1) * TOUCH.push * 1.5), TOUCH.most);
     }
     return {
       width: Math.round(item.length + pad * 1.6), height: Math.round(Math.abs(item.curve) + pad * 2), root: point(0),
       draw: function (canvas, fit, density) {
         canvas.width = Math.round(this.width * fit * density);
         canvas.height = Math.round(this.height * fit * density);
-        var pen = canvas.getContext("2d"), scale = canvas.width / this.width;
+        scale = canvas.width / this.width;
+        leaves.forEach(function (leaf) { leaf.picture = null; leaf.bent = leaf.speed = 0; });
+        var pen = canvas.getContext("2d");
         if (!pen) return;
         pen.setTransform(scale, 0, 0, scale, 0, 0);
-        function put(leaf) {
-          // Shadows ignore pen.rotate(), so their direction is turned back by the branch's own turn.
-          var c = Math.cos(-facing), s = Math.sin(-facing), away = leaf.shadow;
-          var stalk = leaf.length * 0.07;
-          pen.save();
-          pen.translate(leaf.at.x, leaf.at.y);
-          pen.rotate(leaf.local);
-          pen.strokeStyle = BARK.mid;
-          pen.lineWidth = 2.2;
-          pen.lineCap = "round";
-          pen.beginPath();
-          pen.moveTo(0, 0);
-          pen.lineTo(stalk + 1, 0);
-          pen.stroke();
-          pen.translate(stalk, 0);
-          drawLeaf(pen, Object.assign({}, leaf, { shadow: { x: away.x * c - away.y * s, y: away.x * s + away.y * c } }), scale);
-          pen.restore();
-        }
-        var across = facing + Math.PI / 2;
-        leaves.forEach(function (leaf, i) { if (i % 3) put(leaf); });
-        drawWood(pen, point, slope, Math.max(7, item.leaf * 0.066), sunOn(across) > 0.5 ? 1 : -1, dice(item.length + item.leaves));
-        leaves.forEach(function (leaf, i) { if (i % 3 === 0) put(leaf); });
+        paint(pen, function (leaf) { put(pen, leaf); });
+      },
+      ready: function () { leaves.forEach(function (leaf) { leaf.picture = cut(leaf); }); },
+      // One moment of the leaves' answer to the mouse (null: it is gone). True while a leaf still moves.
+      stir: function (canvas, mouse, seconds) {
+        if (!leaves[0].picture) return false;
+        var moving = false, changed = false;
+        leaves.forEach(function (leaf) {
+          var want = mouse ? wish(leaf, mouse) : 0, before = leaf.bent;
+          leaf.speed += ((want - leaf.bent) * TOUCH.stiff * leaf.give - leaf.speed * TOUCH.drag) * seconds;
+          leaf.bent += leaf.speed * seconds;
+          // Held aside by a resting mouse, close is enough: the slow sway would keep it busy for ever.
+          var close = want ? 0.02 : 0.0006, slow = want ? 0.03 : 0.004;
+          if (Math.abs(want - leaf.bent) > close || Math.abs(leaf.speed) > slow) moving = true;
+          else { leaf.speed = 0; if (!want) leaf.bent = 0; }
+          if (leaf.bent !== before) changed = true;
+        });
+        if (!changed) return moving;
+        var pen = canvas.getContext("2d");
+        pen.setTransform(1, 0, 0, 1, 0, 0);
+        pen.clearRect(0, 0, canvas.width, canvas.height);
+        paint(pen, function (leaf) { // turned around the point where it grows from the branch
+          var c = Math.cos(leaf.bent), s = Math.sin(leaf.bent), x = leaf.at.x * scale, y = leaf.at.y * scale;
+          pen.setTransform(c, s, -s, c, x - c * x + s * y, y - s * x - c * y);
+          pen.drawImage(leaf.picture.canvas, leaf.picture.x, leaf.picture.y);
+        });
+        return moving;
       }
     };
   }
@@ -218,6 +291,7 @@
   /* ---------- the page ---------- */
   function grow(host) {
     var roll = dice(7), drawnFit = 0, line = [], waiting = 0, resting = 0;
+    var mouse = { x: 0, y: 0, windX: 0, windY: 0, here: false, known: false }, seen = { x: 0, y: 0 }, request = 0, last = 0;
     var later = window.requestIdleCallback
       ? function (job) { return window.requestIdleCallback(job, { timeout: 600 }); }
       : function (job) { return window.setTimeout(job, 30); };
@@ -236,23 +310,45 @@
       style.setProperty("--shade", item.shade);
       style.animationDuration = item.sway + "s";
       style.animationDelay = -(index * 4.3 + 2) + "s";
-      return { canvas: canvas, draw: function (fit, density) { branch.draw(canvas, fit, density); canvas.classList.add("is-drawn"); } };
+      return {
+        draw: function () {
+          // At least 2 pixels per point: turned pictures stay crisp on ordinary screens too.
+          branch.draw(canvas, drawnFit, Math.min(3, Math.max(2, window.devicePixelRatio || 1)));
+          canvas.classList.add("is-drawn");
+        },
+        ready: branch.ready,
+        canvas: canvas,
+        stir: function (seconds) {
+          if (!mouse.here) return branch.stir(canvas, null, seconds);
+          // Where the cursor is on this branch, with the sway taken out again.
+          var at = getComputedStyle(canvas), middle = at.transformOrigin.split(" ").map(parseFloat);
+          var back = new DOMMatrix(at.transform).inverse(), size = canvas.offsetWidth / branch.width;
+          var x = mouse.x - canvas.offsetLeft - middle[0], y = mouse.y - canvas.offsetTop - middle[1];
+          return branch.stir(canvas, {
+            x: (back.a * x + back.c * y + back.e + middle[0]) / size, y: (back.b * x + back.d * y + back.f + middle[1]) / size,
+            windX: back.a * mouse.windX + back.c * mouse.windY, windY: back.b * mouse.windX + back.d * mouse.windY,
+            reach: TOUCH.reach / size
+          }, seconds);
+        }
+      };
     });
 
     // Small windows get a smaller tree, so it stays at the edges.
     function fit() { return Math.max(0.42, Math.min(1.25, host.clientHeight / 900, host.clientWidth / 900)); }
-    function drawNext() {
+    function work() { // one small job at a time, whenever the page has nothing else to do
       waiting = 0;
-      var next = line.shift();
-      if (!next) return;
-      // At least 2 pixels per point: turned pictures stay crisp on ordinary screens too.
-      next.draw(drawnFit, Math.min(3, Math.max(2, window.devicePixelRatio || 1)));
-      waiting = later(drawNext);
+      var job = line.shift();
+      if (!job) return;
+      job();
+      waiting = later(work);
     }
+    function queue(name) { branches.slice().reverse().forEach(function (branch) { line.push(branch[name]); }); } // the nearest first
     function redraw() {
       drawnFit = fit();
-      line = branches.slice().reverse(); // the nearest branches first
-      if (!waiting) waiting = later(drawNext);
+      line = [];
+      queue("draw");
+      if (mouse.known) queue("ready");
+      if (!waiting) waiting = later(work);
     }
     function resized() {
       var now = fit();
@@ -261,6 +357,41 @@
       window.clearTimeout(resting);
       resting = window.setTimeout(redraw, drawnFit ? 250 : 0);
     }
+
+    /* The leaves and the mouse. This runs only while a leaf is moving. */
+    function step(now) {
+      var seconds = Math.min(0.033, Math.max(0.001, (now - last) / 1000)), ease = 1 - Math.exp(-14 * seconds);
+      last = now;
+      mouse.windX += ((mouse.x - seen.x) / seconds - mouse.windX) * ease;
+      mouse.windY += ((mouse.y - seen.y) / seconds - mouse.windY) * ease;
+      seen.x = mouse.x;
+      seen.y = mouse.y;
+      var moving = Math.abs(mouse.windX) + Math.abs(mouse.windY) > 4;
+      branches.forEach(function (branch) { if (branch.stir(seconds)) moving = true; });
+      request = moving ? requestAnimationFrame(step) : 0;
+    }
+    function wake() {
+      if (request) return;
+      last = performance.now();
+      request = requestAnimationFrame(step);
+    }
+    function leave() { mouse.here = false; wake(); }
+    function move(event) {
+      if (event.pointerType !== "mouse" || calm.matches) return;
+      mouse.x = event.clientX;
+      mouse.y = event.clientY;
+      if (!mouse.here) { seen.x = mouse.x; seen.y = mouse.y; mouse.windX = mouse.windY = 0; }
+      mouse.here = true;
+      if (!mouse.known) { // the first time: get the single leaves ready
+        mouse.known = true;
+        queue("ready");
+        if (!waiting) waiting = later(work);
+      }
+      wake();
+    }
+    document.addEventListener("pointermove", move, { passive: true });
+    document.documentElement.addEventListener("pointerleave", leave);
+    calm.addEventListener("change", leave);
 
     var light = document.createElement("div"), grain = document.createElement("div");
     light.className = "pc-tree__light";

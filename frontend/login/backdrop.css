@@ -59,23 +59,30 @@ body { background: none; }
 .pc-page-sub,
 .pc-sync {
   border-radius: 10px;
-  background: #FFEEF3;
-  box-shadow: 0 0 16px 9px #FFEEF3;
+  background: #FFF2F6;
+  box-shadow: 0 0 16px 9px #FFF2F6;
 }
 
 /* ---- Warm light ---- */
+/* The frame lies over one box or button and is cut to its shape; the glow moves inside it. */
 .pc-warm-light {
-  position: fixed;
+  position: absolute;
   left: 0;
   top: 0;
-  z-index: 9999;
-  width: 520px;
-  height: 520px;
-  margin: -260px 0 0 -260px;
-  border-radius: 50%;
+  z-index: 30; /* above the cards, below the bars that cards scroll under (40 and 50) */
+  overflow: hidden;
   pointer-events: none;
   opacity: 0;
   mix-blend-mode: multiply;
+}
+.pc-warm-light.is-pinned { position: fixed; z-index: 60; }
+.pc-warm-light__glow {
+  position: absolute;
+  left: -260px;
+  top: -260px;
+  width: 520px;
+  height: 520px;
+  border-radius: 50%;
   background: radial-gradient(circle, rgba(250, 136, 119, 0.2) 0%, rgba(250, 160, 150, 0.12) 28%, rgba(242, 175, 198, 0.06) 50%, rgba(255, 255, 255, 0) 70%);
   will-change: transform;
 }
