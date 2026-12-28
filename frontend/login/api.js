@@ -20,6 +20,7 @@ window.PeachApi = (function () {
     account_linked_elsewhere: "That account is already linked to another peach club. profile.",
     below_ig_threshold: "You need at least 1,000 Instagram followers to join.",
     below_yt_threshold: "You need at least 2,000 YouTube subscribers to join.",
+    contact_details: "Please leave out links, @names, email addresses and phone numbers.",
     connect_failed: "We couldn't finish connecting. Please try again.",
     forbidden: "Please start again from this page.",
     handle_reserved: "That handle is reserved. Pick another one.",
@@ -27,6 +28,7 @@ window.PeachApi = (function () {
     invalid_code: "That code isn't right, or it was already used. Wait for the next one and try again.",
     invalid_handle: "Handles are 3 to 30 letters, numbers or hyphens.",
     invalid_lanes: "Pick 1 to 3 lanes.",
+    invalid_profile: "Please check your profile and try again.",
     last_account: "This is your only connected account, and how you log in. Connect another one first, or delete your account.",
     login_again: "For your security, please log in again first. Then try once more.",
     missing_permissions: "Please leave all the read-only permissions ticked, so we can read your stats.",
@@ -61,7 +63,7 @@ window.PeachApi = (function () {
     return status === 429 ? "rate_limited" : status >= 500 ? "service_unavailable" : "other";
   }
 
-  /** Resolves with the JSON answer (null if empty). Rejects with {code, retryAfter}; never hangs. */
+  /** Resolves with the JSON answer (null if empty). Rejects with {code, retryAfter, details}; never hangs. */
   function request(method, path, body, timeoutMs) {
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, timeoutMs || 15000);
@@ -81,7 +83,8 @@ window.PeachApi = (function () {
           if (res.ok && data) return data;
           throw {
             code: (data && data.error && data.error.code) || codeForStatus(res.status),
-            retryAfter: Number(res.headers.get("Retry-After")) || 0
+            retryAfter: Number(res.headers.get("Retry-After")) || 0,
+            details: (data && data.error && data.error.details) || null
           };
         });
       })

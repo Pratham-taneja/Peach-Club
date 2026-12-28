@@ -37,6 +37,8 @@ class ErrorCode(StrEnum):
     HANDLE_RESERVED = "handle_reserved"
     HANDLE_TAKEN = "handle_taken"
     INVALID_LANES = "invalid_lanes"
+    INVALID_PROFILE = "invalid_profile"  # details: which field, and which entry of a list
+    CONTACT_DETAILS = "contact_details"  # a phone number, address or link where brands will read it
     NOT_AUTHENTICATED = "not_authenticated"
     FORBIDDEN = "forbidden"
     NOT_FOUND = "not_found"

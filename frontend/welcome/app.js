@@ -1,10 +1,11 @@
 /* The logged-in creator's page: dashboard, content, media kit, connected accounts, two-factor authentication, leaving.
-   kit.js draws; this file asks the API and decides what buttons do. */
+   kit.js draws, profile.js holds the profile form; this file asks the API and decides what buttons do. */
 (function () {
   "use strict";
 
   var api = window.PeachApi;
   var kit = window.PeachKit;
+  var profileForm = window.PeachProfile;
   var PLATFORMS = kit.platforms;
   // Where creators remove an app themselves, for when a platform doesn't let us do it.
   var SETTINGS = {
@@ -17,6 +18,9 @@
   var asking = ""; // "disable" or "recovery-codes"
   var accounts = null; // with their numbers; null until they arrive
   var details = {}; // by account id: {asOf, stats}: audience, posts and views. Never mixed: each account has its own
+  var histories = {}; // by account id: {asOf, points}: followers per day
+  var days = 90; // of the growth chart
+  var welcome = false; // just signed up: the profile form is on the dashboard
   var shown = null; // id of the account the dashboard and the content list show
   var view = "dashboard";
   var format = "all";
@@ -27,6 +31,7 @@
   var timer = 0;
   var round = 0; // of looking at the numbers: answers from an earlier round are out of date
   var loading = {}; // details on their way, by account id
+  var loadingHistory = {};
 
   function el(id) { return document.getElementById(id); }
 
@@ -42,7 +47,7 @@
 
   function showError(error, form) {
     if (error.code === "not_authenticated") return api.go("/login/");
-    showStatus(api.message(error.code), "error", form);
+    showStatus(error.text || api.message(error.code), "error", form);
     if (error.code === "login_again") addLoginLink();
   }
 
@@ -55,7 +60,7 @@
 
   /** Buttons are off while a request runs, so nothing is sent twice. */
   function run(container, promise) {
-    var buttons = container.querySelectorAll("button");
+    var buttons = container.querySelectorAll("button:enabled"); // others are off for a reason of their own
     buttons.forEach(function (button) { button.disabled = true; });
     showStatus("");
     return promise.catch(function (error) {
@@ -98,6 +103,8 @@
         el("dock").hidden = false;
         el("log-out").hidden = false;
         el("nav-handle").textContent = "@" + me.handle;
+        profileForm.fill(me.profile);
+        placeProfile();
         showLanes();
         showAccounts();
         loadKit();
@@ -123,6 +130,7 @@
       if (on) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
+    placeProfile();
     drawSwitch();
     window.scrollTo(0, 0);
   }
@@ -169,6 +177,7 @@
       button.addEventListener("click", function () {
         show(account.id);
         draw();
+        loadHistory();
         box.querySelector(".is-active").focus();
       });
       box.append(button);
@@ -204,6 +213,7 @@
       draw();
       showAccounts();
       accounts.forEach(loadDetails);
+      loadHistory();
     }, function (error) {
       if (mine !== round) return;
       if (error.code === "not_authenticated") return api.go("/login/");
@@ -230,27 +240,42 @@
     drawSwitch();
     var account = current();
     var options = {
-      slow: slow, onUpdate: updateNow, readiness: readiness(), onReady: function () { openView("account"); }
+      slow: slow, onUpdate: updateNow, readiness: readiness(), onReady: improve, history: account && historyOf(account),
+      days: days, onDays: function (choice) { days = choice; }
     };
-    if (changed("dashboard", [account, account && String(statsOf(account)), account && details[account.id], slow, options.readiness])) {
+    if (changed("dashboard", [account, account && String(statsOf(account)), account && details[account.id], slow, options.readiness,
+      account && String(options.history), options.history])) {
       kit.dashboard(el("dashboard"), el("sync"), account, account && statsOf(account), options);
     }
     drawPosts();
-    kit.sheet(el("kit"), me, accounts, statsOf);
+    kit.sheet(el("kit"), me, accounts, statsOf, profileForm.languageName);
   }
 
-  /** What makes a kit complete, all things the creator can do on this page. */
+  /** What makes a kit complete: what is missing, how much it counts, and the card where the creator can add it. A second
+      platform counts nothing, because not everyone has one. */
   function readiness() {
     var platforms = {};
     accounts.forEach(function (account) { if (account.status === "active") platforms[account.platform] = true; });
     var count = Object.keys(platforms).length;
+    var profile = me.profile;
     return [
-      { done: true, points: 40, todo: "" },
-      { done: me.lanes.length > 0, points: 15, todo: "Choose your lanes" },
-      { done: count > 0, points: 15, todo: "Connect an account" },
-      { done: count > 1, points: 15, todo: "Connect your second platform" },
-      { done: me.two_factor.enabled, points: 15, todo: "Turn on two-factor authentication" }
-    ];
+      { done: true, points: 25 }, // the handle
+      { done: me.lanes.length > 0, points: 15, todo: "Choose your lanes", at: "lanes-card" },
+      { done: count > 0, points: 25, todo: "Connect an account", at: "accounts-card" }
+    ].concat([profile.city, profile.languages.length, profile.topics.length, profile.style].map(function (filled) {
+      return { done: Boolean(filled), points: 5, todo: "Complete your profile", at: "profile-card" };
+    }), [
+      { done: me.two_factor.enabled, points: 15, todo: "Turn on two-factor authentication", at: "two-factor" },
+      { done: count > 1, points: 0, todo: "Connect your second platform", at: "accounts-card" }
+    ]);
+  }
+
+  function improve(item) {
+    showStatus("");
+    if (item.at !== "profile-card" || !welcome) openView("account"); // after sign-up the profile is on the dashboard
+    el(item.at).scrollIntoView({ block: "start" });
+    el(item.at).tabIndex = -1;
+    el(item.at).focus({ preventScroll: true });
   }
 
   function drawPosts() {
@@ -295,6 +320,30 @@
       details[account.id] = answer;
       draw();
       if (answer.asOf === asOf && now.numbers && now.numbers.as_of !== asOf) loadDetails(now); // newer ones came meanwhile
+    });
+  }
+
+  function historyOf(account) {
+    var known = histories[account.id];
+    return known && known.points; // undefined while loading, null if that failed
+  }
+
+  /** A year of the shown account at once: choosing a shorter time then needs no request. */
+  function loadHistory() {
+    var account = current();
+    var asOf = account && account.numbers && account.numbers.as_of;
+    if (!asOf || loadingHistory[account.id] || (histories[account.id] && histories[account.id].asOf === asOf)) return;
+    loadingHistory[account.id] = true;
+    api.get("/me/social-accounts/" + account.id + "/history?days=365").then(function (answer) {
+      return { asOf: asOf, points: answer.points };
+    }, function (error) {
+      if (error.code === "not_authenticated") api.go("/login/");
+      return histories[account.id] || { asOf: null, points: null }; // tried again at the next look
+    }).then(function (answer) {
+      delete loadingHistory[account.id];
+      histories[account.id] = answer;
+      draw();
+      if (answer.asOf === asOf) loadHistory(); // newer numbers, or another account, may have come meanwhile
     });
   }
 
@@ -401,6 +450,7 @@
         closeDisconnect();
         accounts = (accounts || me.accounts).filter(function (other) { return other.id !== account.id; });
         delete details[account.id];
+        delete histories[account.id];
         if (!current()) show(accounts.length ? accounts[0].id : null);
         draw();
         showAccounts();
@@ -461,6 +511,38 @@
       draw();
       showStatus("Your lanes are saved.", "success");
     }));
+  });
+
+  /* ---- Profile -------------------------------------------------------------------------------------------------------- */
+
+  /** One form: at the top of the dashboard right after sign-up, under Account from then on. */
+  function placeProfile() {
+    var place = el(welcome && view === "dashboard" ? "profile-start" : "profile-home");
+    if (el("profile-card").parentNode !== place) place.append(el("profile-card"));
+    el("profile-title").textContent = welcome ? "Complete your profile" : "Your profile";
+    el("profile-skip").hidden = !welcome;
+  }
+
+  profileForm.onSave(function (profile) {
+    run(el("profile"), api.patch("/me/profile", profile).then(function (answer) {
+      var first = welcome;
+      me.profile = answer;
+      welcome = false;
+      profileForm.fill(answer);
+      placeProfile();
+      draw();
+      showStatus("Your profile is saved." + (first ? " You can change it under Account." : ""), "success", first ? null : el("profile"));
+    }, function (error) {
+      error.text = profileForm.explain(error, api.message(error.code));
+      throw error;
+    }));
+  });
+
+  el("profile-skip").addEventListener("click", function () {
+    welcome = false;
+    profileForm.fill(me.profile); // what was typed isn't kept: skipping sends nothing
+    placeProfile();
+    showStatus("No problem. You find your profile under Account whenever you like.", "");
   });
 
   /* ---- Deleting the account ---------------------------------------------------------------------------------------- */
@@ -609,8 +691,10 @@
 
   var query = new URLSearchParams(window.location.search);
   if (query.get("error")) showError({ code: query.get("error") });
-  else if (query.get("new")) showStatus("Your handle is yours. Welcome to peach club.", "success");
-  else if (query.get("notice") === "already_member") {
+  else if (query.get("new")) {
+    welcome = true;
+    showStatus("Your handle is yours. Welcome to peach club.", "success");
+  } else if (query.get("notice") === "already_member") {
     showStatus("You already have an account, so we logged you in.", "success");
   } else if (Object.prototype.hasOwnProperty.call(PLATFORMS, query.get("connected"))) {
     showStatus(PLATFORMS[query.get("connected")] + " is connected.", "success");

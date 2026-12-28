@@ -18,6 +18,8 @@ window.PeachKit = (function () {
   var GENDERS = { female: "Women", male: "Men", other: "Not specified" };
   var IN_A_LIST = 5;
   var MONTHS_SHOWN = 12;
+  var DAY = 86400000;
+  var RANGES = [[30, "30 days"], [90, "90 days"], [365, "12 months"]];
 
   var short = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
   var percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
@@ -280,6 +282,119 @@ window.PeachKit = (function () {
     return box;
   }
 
+  function dayOf(iso, year) {
+    return new Date(iso).toLocaleDateString("en", { day: "numeric", month: "short", year: year ? "numeric" : undefined, timeZone: "UTC" });
+  }
+
+  /** Followers per day, as a line. YouTube rounds its counts, so there the change is "about". */
+  function growth(account, options) {
+    var youtube = account.platform === "youtube";
+    var people = youtube ? "subscribers" : "followers";
+    var choices = make("div", "pc-seg-sm");
+    var box = card(youtube ? "Subscriber growth" : "Follower growth", "pc-chart-card", choices);
+    var body = make("div", "pc-stack");
+    choices.setAttribute("role", "group");
+    choices.setAttribute("aria-label", "Time to show");
+    box.append(body);
+    if (!options.history) return choices.remove(), body.append(note(pending(options.history))), box;
+    var points = options.history.filter(function (point) { return known(point.followers); }).map(function (point) {
+      return { time: Date.parse(point.day), day: point.day, count: point.followers };
+    });
+    if (!points.length) return choices.remove(), body.append(note("Your " + people.slice(0, -1) + " count is hidden, so there is nothing to show.")), box;
+    if (points.length < 2) return choices.remove(), body.append(note("Your growth shows here from tomorrow. We count from the day you joined.")), box;
+
+    var newest = points[points.length - 1].time;
+    // A longer time is only worth a button if there is something older than the shorter one
+    var ranges = RANGES.filter(function (range, i) { return i === 0 || newest - points[0].time > RANGES[i - 1][0] * DAY; });
+    var chosen = options.days;
+    function draw() {
+      var most = Math.min(chosen, ranges[ranges.length - 1][0]);
+      var part = points.filter(function (point) { return newest - point.time <= most * DAY; });
+      if (part.length < 2) part = points.slice(-2);
+      body.replaceChildren.apply(body, line(part, people, youtube));
+      choices.querySelectorAll("button").forEach(function (button, i) {
+        button.classList.toggle("is-active", ranges[i][0] === most);
+        button.setAttribute("aria-pressed", String(ranges[i][0] === most));
+      });
+    }
+    if (ranges.length < 2) choices.remove();
+    ranges.forEach(function (range) {
+      var button = make("button", "pc-seg-sm__btn", range[1]);
+      button.type = "button";
+      button.addEventListener("click", function () { chosen = range[0]; options.onDays(chosen); draw(); });
+      choices.append(button);
+    });
+    draw();
+    if (youtube) box.append(make("p", "pc-muted", "YouTube rounds these numbers, so the line moves in steps."));
+    return box;
+  }
+
+  function line(points, people, rounded) {
+    var first = points[0];
+    var last = points[points.length - 1];
+    var counts = points.map(function (point) { return point.count; });
+    var low = Math.min.apply(null, counts);
+    var high = Math.max.apply(null, counts);
+    var change = last.count - first.count;
+    var summary = (change ? (rounded ? "About " : "") + (change > 0 ? "+" : "\u2212") + Math.abs(change).toLocaleString("en") + " " + people : "No change") +
+      " since " + dayOf(first.day, first.day.slice(0, 4) !== last.day.slice(0, 4)) + ".";
+    function x(point) { return (point.time - first.time) / (last.time - first.time) * 100; }
+    function y(point) { return high === low ? 50 : 92 - (point.count - low) / (high - low) * 84; }
+
+    var info = make("p", "pc-growth__info", summary);
+    var plot = make("div", "pc-growth");
+    var cross = svg("line", { "class": "pc-growth__cross", x1: 0, x2: 0, y1: 0, y2: 100, "vector-effect": "non-scaling-stroke" });
+    var dot = make("i", "pc-growth__dot");
+    var drawing = svg("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", "aria-hidden": "true" }, [cross, svg("polyline", {
+      points: points.map(function (point) { return x(point).toFixed(2) + "," + y(point).toFixed(2); }).join(" "),
+      fill: "none", stroke: "#C63651", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke"
+    })]);
+    var at = points.length - 1;
+    function words(point) { return dayOf(point.day, true) + ": " + point.count.toLocaleString("en") + " " + people + "."; }
+    function pick(i, quiet) {
+      at = i;
+      cross.setAttribute("x1", x(points[i]));
+      cross.setAttribute("x2", x(points[i]));
+      dot.style.left = x(points[i]) + "%";
+      dot.style.top = y(points[i]) + "%";
+      plot.setAttribute("aria-valuenow", i);
+      plot.setAttribute("aria-valuetext", words(points[i]));
+      plot.classList.toggle("is-picked", !quiet);
+      info.textContent = quiet ? summary : words(points[i]);
+    }
+    // One stop for the keyboard; the arrow keys go through the days
+    [["tabindex", 0], ["role", "slider"], ["aria-label", "Day"], ["aria-valuemin", 0], ["aria-valuemax", at]].forEach(function (pair) { plot.setAttribute(pair[0], pair[1]); });
+    plot.addEventListener("keydown", function (event) {
+      var to = { ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: points.length - 1 }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      pick(Math.max(0, Math.min(points.length - 1, to)));
+    });
+    ["pointermove", "pointerdown"].forEach(function (type) {
+      plot.addEventListener(type, function (event) {
+        var area = plot.getBoundingClientRect();
+        var goal = (event.clientX - area.left) / area.width * 100;
+        var nearest = 0;
+        points.forEach(function (point, i) { if (Math.abs(x(point) - goal) < Math.abs(x(points[nearest]) - goal)) nearest = i; });
+        pick(nearest);
+      });
+    });
+    ["pointerleave", "blur"].forEach(function (type) { plot.addEventListener(type, function () { pick(points.length - 1, true); }); });
+    plot.append(drawing, dot);
+    pick(at, true);
+
+    // The scale doesn't start at zero, so its ends are written next to it
+    var scale = make("div", "pc-growth__scale");
+    if (high === low) scale.append(make("span", "", number(low)));
+    else scale.append(make("span", "", high.toLocaleString("en")), make("span", "", low.toLocaleString("en")));
+    scale.classList.toggle("is-flat", high === low);
+    var chart = make("div", "pc-growth-row");
+    chart.append(scale, plot);
+    var dates = make("div", "pc-growth__dates");
+    dates.append(make("span", "", dayOf(first.day)), make("span", "", dayOf(last.day)));
+    return [info, chart, dates];
+  }
+
   function gauge(options) {
     var score = 0;
     options.readiness.forEach(function (item) { if (item.done) score += item.points; });
@@ -294,11 +409,12 @@ window.PeachKit = (function () {
       svg("path", Object.assign({ stroke: "#F9E6EE" }, arc)),
       svg("path", Object.assign({ stroke: "#C63651", "stroke-dasharray": length, "stroke-dashoffset": length * (1 - score / 100) }, arc))
     ]), center);
-    box.append(wrap, make("p", "pc-gauge-note", next ? "Next: " + next.todo.charAt(0).toLowerCase() + next.todo.slice(1) + "." : "Your kit is complete."));
+    box.append(wrap, make("p", "pc-gauge-note", (score === 100 ? "Your kit is complete. " : "") +
+      (next ? (score === 100 ? "You can also " : "Next: ") + next.todo.charAt(0).toLowerCase() + next.todo.slice(1) + "." : "")));
     if (next) {
       var button = make("button", "pc-tool-btn pc-tool-btn--full", next.todo);
       button.type = "button";
-      button.addEventListener("click", options.onReady);
+      button.addEventListener("click", function () { options.onReady(next); });
       box.append(button);
     }
     return box;
@@ -405,9 +521,10 @@ window.PeachKit = (function () {
     return wrap.append(link), wrap;
   }
 
-  function table(account, posts, withFormat) {
+  /** brief: on a phone only the post with its views, so nobody has to scroll sideways for them. */
+  function table(account, posts, withFormat, brief) {
     var scroll = make("div", "pc-table-scroll");
-    var node = make("table", "pc-table pc-table--posts");
+    var node = make("table", "pc-table pc-table--posts" + (brief ? " is-short" : ""));
     var head = make("tr");
     var body = make("tbody");
     [["Post"], withFormat && ["Format"], ["Views", 1], ["Likes", 1], ["Comments", 1], ["Posted"]].filter(Boolean).forEach(function (column) {
@@ -420,7 +537,10 @@ window.PeachKit = (function () {
       var first = make("td");
       var cell = make("div", "pc-post-cell");
       var kind = formatOf(account, post);
-      cell.append(picture(post, kind === "long"), title(account, post));
+      var about = make("div");
+      about.append(title(account, post));
+      if (brief && known(post.views)) about.append(make("span", "pc-post-views", number(post.views) + " views"));
+      cell.append(picture(post, kind === "long"), about);
       first.append(cell);
       row.append(first);
       if (withFormat) {
@@ -429,7 +549,7 @@ window.PeachKit = (function () {
         row.append(badge);
       }
       [post.views, post.likes, post.comments].forEach(function (count) {
-        var value = make("td", "pc-num", known(count) ? short.format(count) : "");
+        var value = make("td", "pc-num", known(count) ? number(count) : "");
         if (!known(count)) {
           var dash = make("span", "", "\u2013");
           dash.setAttribute("aria-hidden", "true");
@@ -459,7 +579,7 @@ window.PeachKit = (function () {
     box.append(make("p", "pc-muted", sample(account, stats)), body);
     function draw() {
       var newest = order[key] === "newest";
-      body.replaceChildren(table(account, (newest ? posts : mostViewed(posts)).slice(0, IN_A_LIST)));
+      body.replaceChildren(table(account, (newest ? posts : mostViewed(posts)).slice(0, IN_A_LIST), false, true));
       choices.querySelectorAll("button").forEach(function (button, i) {
         button.classList.toggle("is-active", newest === (i === 1));
         button.setAttribute("aria-pressed", String(newest === (i === 1)));
@@ -483,7 +603,8 @@ window.PeachKit = (function () {
     container.replaceChildren(found.length ? table(account, found, true) : note(stats.posts.length ? "Nothing matches." : "No recent posts to show."));
   }
 
-  /** options: slow (stopped waiting), onUpdate(account, container), readiness, onReady. `stats`: undefined while loading, null if that failed. */
+  /** options: slow (stopped waiting), onUpdate(account, container), readiness, onReady(what is missing), history, days,
+      onDays(days). `stats` and `history`: undefined while loading, null if that failed. */
   function dashboard(container, sync, account, stats, options) {
     if (!account) { // e.g. removed in another window
       sync.textContent = "";
@@ -501,13 +622,13 @@ window.PeachKit = (function () {
     var people = make("div", "pc-grid-two");
     charts.append(monthly(stats), gauge(options));
     people.append(audience(account, stats), byFormat(account));
-    container.replaceChildren.apply(container, [kpis(account, stats), charts].concat(
+    container.replaceChildren.apply(container, [kpis(account, stats), charts, growth(account, options)].concat(
       LISTS[account.platform].map(function (list) { return ranked(account, stats, list); }), [people]));
   }
 
   /* ---- Media kit ----------------------------------------------------------------------------------------------------- */
 
-  function sheet(container, me, accounts, statsOf) {
+  function sheet(container, me, accounts, statsOf, languageName) {
     var head = make("div", "pc-kit-id");
     var letter = make("div", "pc-kit-mono-avatar", me.handle.charAt(0).toUpperCase());
     var text = make("div");
@@ -515,8 +636,30 @@ window.PeachKit = (function () {
     letter.setAttribute("aria-hidden", "true");
     me.lanes.forEach(function (value) { lanes.append(lane(value)); });
     text.append(make("h2", "pc-kit-name", "@" + me.handle), lanes);
+    var profile = me.profile;
+    var facts = [profile.city, profile.languages.map(languageName).join(", ")].filter(Boolean).join(". ");
+    if (profile.style) text.append(make("p", "pc-kit-style", profile.style));
+    if (facts) text.append(make("p", "pc-muted", facts));
+    if (profile.topics.length) text.append(make("p", "pc-muted", "Topics: " + profile.topics.join(", ")));
     head.append(letter, text);
-    container.replaceChildren.apply(container, [head].concat(accounts.map(function (account) { return kitPart(account, statsOf(account)); })));
+    container.replaceChildren.apply(container, [head].concat(profile.brand_work.length ? brandWork(profile.brand_work) : [], accounts.map(function (account) { return kitPart(account, statsOf(account)); })));
+  }
+
+  function brandWork(entries) {
+    var part = make("section", "pc-kit-part");
+    var list = make("ul", "pc-rows-list");
+    entries.forEach(function (entry) {
+      var item = make("li", "pc-kit-brand");
+      var link = make("a", "", entry.brand);
+      link.href = entry.url; // built by the API: https, on Instagram or YouTube
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(link, make("span", "pc-muted", String(entry.year)),
+        make("span", "pc-delta" + (entry.checked ? "" : " pc-delta--neutral"), entry.checked ? "Checked" : "Not checked yet"));
+      list.append(item);
+    });
+    part.append(make("h3", "", "Past brand work"), list);
+    return part;
   }
 
   function kitPart(account, stats) {
@@ -542,7 +685,7 @@ window.PeachKit = (function () {
     });
     part.append(row);
     var best = stats ? mostViewed(stats.posts).slice(0, 3) : [];
-    if (best.length) part.append(table(account, best, true));
+    if (best.length) part.append(table(account, best, true, true));
     return part;
   }
 
