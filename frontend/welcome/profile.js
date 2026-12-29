@@ -182,6 +182,7 @@ window.PeachProfile = (function () {
     profile.brand_work.forEach(addBrand);
     countBrands();
     drawLists();
+    closeCities();
     unmark();
     saved = typed();
     changed();
@@ -214,6 +215,102 @@ window.PeachProfile = (function () {
       send(read());
     });
   }
+
+  /* ---- City search dropdown (opens only after 3+ letters, PeachClub theme) ------------------------------------ */
+
+  var cityInput = el("city");
+  var cityList = el("city-list");
+  var allCities = Array.from(el("cities").options).map(function (opt) { return opt.value; });
+  var cityMatches = [];
+  var cityActive = -1;
+
+  function closeCities() {
+    cityMatches = [];
+    cityActive = -1;
+    cityList.hidden = true;
+    cityList.textContent = "";
+    cityInput.setAttribute("aria-expanded", "false");
+    cityInput.removeAttribute("aria-activedescendant");
+  }
+
+  function highlightCity(index) {
+    cityActive = index;
+    Array.from(cityList.querySelectorAll('[role="option"]')).forEach(function (node, i) {
+      var on = i === index;
+      node.classList.toggle("is-active", on);
+      node.setAttribute("aria-selected", String(on));
+      if (on) {
+        cityInput.setAttribute("aria-activedescendant", node.id);
+        node.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  function chooseCity(value) {
+    cityInput.value = value;
+    closeCities();
+    changed();
+  }
+
+  function updateCityDropdown() {
+    var query = cityInput.value.trim().toLowerCase();
+    if (query.length < 3) {
+      closeCities();
+      return;
+    }
+    var starts = [];
+    var contains = [];
+    allCities.forEach(function (name) {
+      var lower = name.toLowerCase();
+      if (lower.indexOf(query) === 0) starts.push(name);
+      else if (lower.indexOf(query) !== -1) contains.push(name);
+    });
+    cityMatches = starts.concat(contains);
+    cityActive = -1;
+    cityList.textContent = "";
+    if (!cityMatches.length) {
+      var empty = make("li", "pc-combo__empty", "No matching city found");
+      empty.setAttribute("role", "presentation");
+      cityList.append(empty);
+    } else {
+      cityMatches.forEach(function (name, i) {
+        var item = make("li", "pc-combo__item", name);
+        item.id = "city-opt-" + i;
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", "false");
+        item.addEventListener("mousedown", function (event) {
+          event.preventDefault(); // pick before blur closes the list
+          chooseCity(name);
+        });
+        item.addEventListener("mouseenter", function () { highlightCity(i); });
+        cityList.append(item);
+      });
+    }
+    cityList.hidden = false;
+    cityInput.setAttribute("aria-expanded", "true");
+  }
+
+  cityInput.addEventListener("input", updateCityDropdown);
+  cityInput.addEventListener("blur", closeCities);
+  cityInput.addEventListener("keydown", function (event) {
+    if (cityList.hidden || !cityMatches.length) {
+      if (event.key === "Escape") closeCities();
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      highlightCity((cityActive + 1) % cityMatches.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      highlightCity(cityActive <= 0 ? cityMatches.length - 1 : cityActive - 1);
+    } else if (event.key === "Enter" && cityActive >= 0) {
+      event.preventDefault();
+      chooseCity(cityMatches[cityActive]);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeCities();
+    }
+  });
 
   el("profile").addEventListener("input", changed);
   el("profile").addEventListener("change", changed);

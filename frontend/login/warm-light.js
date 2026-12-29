@@ -9,7 +9,7 @@
   "use strict";
 
   // What counts as a box or button. Inside a card its buttons share the card's light: the outermost one wins.
-  var BOXES = ".pc-island, .pc-auth-card, .pc-stage-card, .pc-topbar, .pc-dock, .pc-card, .pc-status, .pc-plat-switch, .pc-tool-btn, button";
+  var BOXES = ".pc-island, .pc-auth-card, .pc-stage-card, .pc-topbar, .pc-card, .pc-status, .pc-plat-switch, .pc-tool-btn, button";
 
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
   var frame = null, glow = null, request = 0, last = 0;

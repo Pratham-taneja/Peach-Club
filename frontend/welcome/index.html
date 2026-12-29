@@ -148,7 +148,12 @@
             <form class="pc-profile" id="profile" novalidate>
               <div class="pc-field">
                 <label class="pc-lbl-text" for="city">City</label>
-                <input id="city" class="pc-input" type="text" list="cities" maxlength="60" autocomplete="address-level2">
+                <div class="pc-combo" id="city-combo">
+                  <input id="city" class="pc-input" type="text" maxlength="60" autocomplete="off"
+                    placeholder="Type 3 letters to search"
+                    role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="city-list">
+                  <ul class="pc-combo__list" id="city-list" role="listbox" aria-label="Matching cities" hidden></ul>
+                </div>
                 <datalist id="cities">
               <option value="Agra"><option value="Ahmedabad"><option value="Ajmer"><option value="Aligarh">
               <option value="Amravati"><option value="Amritsar"><option value="Aurangabad, Bihar">
@@ -369,23 +374,31 @@
     </div>
   </main>
 
-  <!-- Floating Light Bottom Dock Navigation (Corbel & Fernly pattern) -->
-  <nav class="pc-dock" id="dock" aria-label="Primary workspace navigation" hidden>
-    <button type="button" class="pc-dock__btn is-active" data-view="dashboard" aria-current="page">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-      <span>Dashboard</span>
+  <!-- Apple-style magnifying bottom dock (adapted from @ibelick/dock) -->
+  <nav class="pc-dock" id="dock" role="toolbar" aria-label="Primary workspace navigation" hidden>
+    <button type="button" class="pc-dock__btn is-active" data-view="dashboard" aria-label="Dashboard" aria-current="page">
+      <span class="pc-dock__label" role="tooltip">Dashboard</span>
+      <span class="pc-dock__icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      </span>
     </button>
-    <button type="button" class="pc-dock__btn" data-view="content">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-      <span>Content</span>
+    <button type="button" class="pc-dock__btn" data-view="content" aria-label="Content">
+      <span class="pc-dock__label" role="tooltip">Content</span>
+      <span class="pc-dock__icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+      </span>
     </button>
-    <button type="button" class="pc-dock__btn" data-view="kit">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>
-      <span>Media Kit</span>
+    <button type="button" class="pc-dock__btn" data-view="kit" aria-label="Media Kit">
+      <span class="pc-dock__label" role="tooltip">Media Kit</span>
+      <span class="pc-dock__icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>
+      </span>
     </button>
-    <button type="button" class="pc-dock__btn" data-view="account">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 14.5-4 16 0"/></svg>
-      <span>Account</span>
+    <button type="button" class="pc-dock__btn" data-view="account" aria-label="Account">
+      <span class="pc-dock__label" role="tooltip">Account</span>
+      <span class="pc-dock__icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 14.5-4 16 0"/></svg>
+      </span>
     </button>
   </nav>
 
@@ -403,6 +416,7 @@
   <script src="kit.js"></script>
   <script src="profile.js"></script>
   <script src="app.js"></script>
+  <script src="dock.js"></script>
   <script src="../login/peach-tree.js"></script>
   <script src="../login/warm-light.js"></script>
 </body>

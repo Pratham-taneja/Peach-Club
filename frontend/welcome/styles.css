@@ -622,7 +622,7 @@ body {
 }
 .pc-chip input:checked + span { background: var(--pc-crimson); border-color: var(--pc-crimson); color: #FFFFFF; }
 
-/* ==================== FLOATING BOTTOM PILL DOCK ==================== */
+/* ==================== APPLE-STYLE MAGNIFYING DOCK (@ibelick) ==================== */
 .pc-dock {
   position: fixed;
   left: 50%;
@@ -630,34 +630,115 @@ body {
   transform: translateX(-50%);
   z-index: 50;
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px;
-  border-radius: 999px;
-  background: rgba(255, 245, 249, 0.96);
-  backdrop-filter: blur(12px);
+  align-items: flex-end;
+  gap: 12px;
+  height: 64px;
+  padding: 0 12px 10px;
+  border-radius: 22px;
+  background: rgba(255, 245, 249, 0.94);
+  backdrop-filter: blur(14px);
   border: 1px solid var(--pc-line);
-  box-shadow: 0 12px 32px rgba(175, 58, 86, 0.16), 0 2px 8px rgba(21, 17, 19, 0.06);
+  box-shadow:
+    0 12px 32px rgba(175, 58, 86, 0.16),
+    0 2px 8px rgba(21, 17, 19, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  overflow: visible;
 }
 
 .pc-dock__btn {
+  position: relative;
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 14px;
-  border: 0;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(242, 195, 212, 0.72);
   border-radius: 999px;
-  background: transparent;
+  background: #FFEAF1;
   color: var(--pc-text-2);
-  font: 600 0.82rem var(--pc-font);
+  font-family: var(--pc-font);
   cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 150ms var(--pc-ease), color 150ms var(--pc-ease), transform 120ms var(--pc-ease);
+  will-change: width, height;
+  transition: background-color 160ms var(--pc-ease), color 160ms var(--pc-ease), border-color 160ms var(--pc-ease), box-shadow 160ms var(--pc-ease);
 }
 
-.pc-dock__btn:active { transform: scale(0.97); }
-.pc-dock__btn.is-active { background: var(--pc-crimson); color: #FFFFFF; }
+.pc-dock__btn:focus-visible {
+  outline: 2px solid var(--pc-crimson);
+  outline-offset: 3px;
+}
+
+.pc-dock__btn.is-active {
+  background: var(--pc-crimson);
+  border-color: var(--pc-crimson);
+  color: #FFFFFF;
+  box-shadow: 0 6px 16px rgba(198, 54, 81, 0.3);
+}
+
+/* Active dot indicator beneath the icon */
+.pc-dock__btn::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 999px;
+  background: var(--pc-crimson);
+  opacity: 0;
+  transform: scale(0.5);
+  transition: opacity 180ms var(--pc-ease), transform 180ms var(--pc-ease);
+}
+
+.pc-dock__btn.is-active::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.pc-dock__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  will-change: width, height;
+}
+
+.pc-dock__icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Floating tooltip label (DockLabel) */
+.pc-dock__label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--pc-line);
+  background: #FFFFFF;
+  color: var(--pc-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 16px rgba(175, 58, 86, 0.12);
+  opacity: 0;
+  transform: translate(-50%, 6px);
+  transition: opacity 180ms var(--pc-ease), transform 180ms var(--pc-ease);
+}
+
+.pc-dock__btn.is-hovered .pc-dock__label,
+.pc-dock__btn:focus-visible .pc-dock__label {
+  opacity: 1;
+  transform: translate(-50%, -4px);
+}
 
 /* ==================== HOVER GATING & REDUCED MOTION ==================== */
 @media (hover: hover) and (pointer: fine) {
@@ -665,12 +746,12 @@ body {
   .pc-tool-btn--primary:hover { background: var(--pc-crimson-d); border-color: var(--pc-crimson-d); }
   .pc-table--posts tbody tr:hover { background: var(--pc-blush-row); }
   .pc-bar-hit:hover rect.pc-bar-shape { opacity: 0.86; }
-  .pc-dock__btn:not(.is-active):hover { background: #FFE5EF; color: var(--pc-text); }
+  .pc-dock__btn:not(.is-active):hover { background: #FFDCE8; border-color: var(--pc-line); color: var(--pc-text); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pc-tool-btn:active,
-  .pc-dock__btn:active { transform: none !important; }
+  .pc-dock__label { transition: opacity 120ms ease; transform: translate(-50%, -4px) !important; }
   .pc-drawer { transition-duration: 0.01ms !important; }
 }
 
@@ -688,9 +769,37 @@ body {
   .pc-kpi__val { font-size: 1.45rem; }
   .pc-micro-chart { display: none; }
   .pc-topbar__sep, .pc-topbar__handle { display: none; }
-  .pc-dock { width: calc(100vw - 24px); justify-content: space-between; }
-  .pc-dock__btn { flex: 1 1 auto; justify-content: center; padding: 0 6px; font-size: 0.72rem; }
-  .pc-dock__btn svg { display: none; }
+  .pc-dock {
+    width: calc(100vw - 24px);
+    height: auto;
+    padding: 6px;
+    gap: 6px;
+    border-radius: 999px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .pc-dock__btn {
+    flex: 1 1 auto;
+    width: auto !important;
+    height: 44px !important;
+    gap: 6px;
+    padding: 0 8px;
+    border: 0;
+    background: transparent;
+  }
+  .pc-dock__btn::after { display: none; }
+  .pc-dock__icon { width: 16px !important; height: 16px !important; }
+  .pc-dock__label {
+    position: static;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    box-shadow: none;
+    opacity: 1;
+    transform: none !important;
+    font-size: 0.72rem;
+  }
 }
 
 /* ==================== REAL DATA, LEAVING, SECRETS ==================== */
@@ -758,6 +867,57 @@ body {
 .pc-input:focus-visible { outline: 2px solid var(--pc-crimson); outline-offset: 1px; }
 .pc-input:disabled { background: var(--pc-canvas); color: var(--pc-text-3); }
 .pc-input[aria-invalid] { border-color: var(--pc-crimson); background: var(--pc-subtle); }
+
+/* Custom City autocomplete dropdown (opens after 3+ letters, PeachClub theme) */
+.pc-combo { position: relative; }
+.pc-combo__list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 45;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  max-height: 240px;
+  overflow-y: auto;
+  border-radius: 10px;
+  border: 1px solid var(--pc-line);
+  background: var(--pc-card);
+  box-shadow: 0 12px 28px rgba(175, 58, 86, 0.14), 0 2px 6px rgba(21, 17, 19, 0.05);
+  animation: pc-combo-in 140ms var(--pc-ease);
+}
+@keyframes pc-combo-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.pc-combo__item {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--pc-text);
+  cursor: pointer;
+  transition: background-color 120ms var(--pc-ease), color 120ms var(--pc-ease);
+}
+.pc-combo__item.is-active {
+  background: var(--pc-subtle);
+  color: var(--pc-crimson-d);
+}
+.pc-combo__empty {
+  padding: 10px 11px;
+  font-size: 0.82rem;
+  color: var(--pc-text-3);
+}
+@media (pointer: coarse) {
+  .pc-combo__item { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc-combo__list { animation: none; }
+}
 .pc-profile .pc-field-count { flex: none; }
 .pc-add { display: flex; gap: 8px; }
 .pc-add .pc-tool-btn { height: 40px; }
